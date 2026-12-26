@@ -4,8 +4,10 @@ import { startInstrumentationPlanExpiry } from "@foglamp/api/instrumentationCron
 import { startOnboardingFollowUpSweep } from "@foglamp/api/onboardingFollowUpCron";
 import { startScanCleanup } from "@foglamp/api/scanCron";
 import { startQuotaWarnSweep } from "@foglamp/api/quotaCron";
+import { startPromptVersionJob } from "@foglamp/api/promptVersionCron";
 import { startScoringWorker } from "@foglamp/api/scoringCron";
 import { startStorageWatchSweep } from "@foglamp/api/storageCron";
+import { startWeeklyDigestSweep } from "@foglamp/api/weeklyDigestCron";
 import { createContext } from "@foglamp/api/context";
 import { appRouter } from "@foglamp/api/routers/index";
 import { provisionCliKey } from "@foglamp/api/services/projects";
@@ -27,6 +29,7 @@ import {
   handleFoggyThreadGet,
   handleFoggyThreadList,
 } from "./foggy";
+import { handleFoggyPublic } from "./foggyPublic";
 import { pruneFoggyRateLimits } from "./foggyRateLimit";
 import {
   handlePlanApplied,
@@ -40,6 +43,7 @@ import {
   handleScanGet,
   handleScanGetPrevious,
 } from "./scan";
+import { handleUnsubscribe } from "./unsubscribe";
 import { pruneScanRateLimits } from "./rateLimit";
 
 const app = new Hono<AppEnv>();
@@ -113,6 +117,16 @@ app.post(
 // Foggy chat history: list a project's threads, and load one to resume it.
 app.get("/foggy/threads", handleFoggyThreadList);
 app.get("/foggy/threads/:id", handleFoggyThreadGet);
+// Public Foggy for the landing page: docs only, no auth, no history. Limited
+// by IP and by a global daily cap inside the handler.
+app.post(
+  "/foggy/public",
+  bodyLimit({
+    maxSize: 32 * 1024,
+    onError: (c) => c.json({ error: "payload too large" }, 413),
+  }),
+  handleFoggyPublic,
+);
 
 // Codebase scan — public, anonymous. An agent uploads its scan JSON and
 // gets back a shareable foglamp.dev/scan/<slug> URL. Rate-limited by IP inside
@@ -126,6 +140,9 @@ app.post(
   handleScanCreate,
 );
 app.get("/scan/:slug", handleScanGet);
+// Weekly digest one-click unsubscribe (footer link + List-Unsubscribe header).
+app.get("/unsubscribe", handleUnsubscribe);
+app.post("/unsubscribe", handleUnsubscribe);
 // Previous version of a scan (pre-last-update) — powers the changes card.
 app.get("/scan/:slug/previous", handleScanGetPrevious);
 // Claim a scan into the signed-in user's account (stops the 90-day expiry).
@@ -185,6 +202,9 @@ const stopAlertEvaluator = startAlertEvaluator();
 // Eval scoring worker: score new traces/spans against enabled evals on an
 // interval (BYOK judges + code scorers), writing to the scores table.
 const stopScoringWorker = startScoringWorker();
+// Prompt versions: fold newly ingested system prompts into inferred versions
+// per agent (see services/promptVersions.ts).
+const stopPromptVersionJob = startPromptVersionJob();
 // Quota warning sweep: email owners/admins when an org nears its span quota.
 const stopQuotaWarnSweep = startQuotaWarnSweep();
 // ClickHouse storage watch: email platform admins when the DB grows past the
@@ -197,6 +217,8 @@ const stopPlanExpiry = startInstrumentationPlanExpiry();
 // Personal onboarding notes: at days 1, 3, and 7, but only while the signup
 // workspace has never sent a span.
 const stopOnboardingFollowUps = startOnboardingFollowUpSweep();
+// Weekly digest: Monday 08:00 UTC per org, to opted-in members (hourly poll).
+const stopWeeklyDigest = startWeeklyDigestSweep();
 
 // Periodically shed stale in-memory rate-limit entries (foggy + scan).
 const pruneTimer = setInterval(() => {
@@ -216,11 +238,13 @@ async function shutdown(signal: string): Promise<void> {
     await Promise.all([
       stopAlertEvaluator(),
       stopScoringWorker(),
+      stopPromptVersionJob(),
       stopQuotaWarnSweep(),
       stopStorageWatchSweep(),
       stopScanCleanup(),
       stopPlanExpiry(),
       stopOnboardingFollowUps(),
+      stopWeeklyDigest(),
     ]);
     log.emit({ outcome: "shutdown", signal });
   } catch (err) {

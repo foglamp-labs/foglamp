@@ -38,6 +38,7 @@ import {
 import { cn } from "@foglamp/ui/lib/utils";
 import {
 	IconAlertTriangleFilled,
+	IconBellFilled,
 	IconChartPieFilled,
 	IconClockFilled,
 	IconCreditCardFilled,
@@ -69,6 +70,7 @@ import { authClient } from "@/lib/auth-client";
 import { formatCount } from "@/lib/format";
 import { trpc } from "@/utils/trpc";
 import { OrgSettingsHeader } from "./header";
+import { NotificationsTab } from "./notifications-tab";
 import { ProviderKeysTab } from "./provider-keys-tab";
 
 type Member = {
@@ -99,6 +101,7 @@ const TAB_IDS = [
 	"members",
 	"provider-keys",
 	"projects",
+	"notifications",
 	"billing",
 	"usage",
 ] as const;
@@ -123,6 +126,7 @@ const TABS: {
 	{ id: "members", label: "Members", icon: IconUserFilled },
 	{ id: "provider-keys", label: "Provider Keys", icon: IconLockFilled },
 	{ id: "projects", label: "Projects", icon: IconFolderFilled },
+	{ id: "notifications", label: "Notifications", icon: IconBellFilled },
 	{ id: "billing", label: "Billing", icon: IconCreditCardFilled },
 	{ id: "usage", label: "Usage", icon: IconChartPieFilled },
 ];
@@ -231,6 +235,7 @@ export function OrgSettingsClient() {
 				{tab === "general" && <GeneralTab orgId={orgId} orgName={orgName} />}
 				{tab === "members" && <MembersTab orgId={orgId} />}
 				{tab === "projects" && <ProjectsTab orgId={orgId} />}
+				{tab === "notifications" && <NotificationsTab />}
 				{tab === "billing" && <BillingTab orgId={orgId} />}
 				{tab === "usage" && <UsageTab orgId={orgId} />}
 				{tab === "provider-keys" && <ProviderKeysTab />}

@@ -6,10 +6,12 @@ import {
   deleteEval,
   getEvalScore,
   getEvalTimeseries,
+  getJudgeInput,
   getTraceScores,
   listEvals,
   listPresets,
   listRecentScores,
+  preflightEval,
   updateEval,
 } from "../services/evals";
 
@@ -63,6 +65,7 @@ export const evalsRouter = router({
         targetLevel: levelEnum,
         filters: filtersSchema,
         sampleRate: z.number().min(0).max(1).optional(),
+        passThreshold: z.number().min(0).max(1).optional(),
         model: modelSchema.optional(),
         config: configSchema,
         enabled: z.boolean().optional(),
@@ -78,6 +81,7 @@ export const evalsRouter = router({
         targetLevel: levelEnum.optional(),
         filters: filtersSchema,
         sampleRate: z.number().min(0).max(1).optional(),
+        passThreshold: z.number().min(0).max(1).optional(),
         model: modelSchema.optional(),
         config: configSchema,
         enabled: z.boolean().optional(),
@@ -119,6 +123,28 @@ export const evalsRouter = router({
     .input(z.object({ projectId: z.string(), traceId: z.string() }))
     .query(({ ctx, input }) =>
       getTraceScores(ctx.db, ctx.ch, ctx.session.user.id, input),
+    ),
+
+  // Create-wizard dry run: can this preset grade the traffic it would target?
+  preflight: protectedProcedure
+    .input(
+      z.object({
+        projectId: z.string(),
+        presetId: z.string(),
+        targetLevel: levelEnum,
+        filters: filtersSchema,
+        contextSpec: z.record(z.string(), z.unknown()).optional(),
+      }),
+    )
+    .query(({ ctx, input }) =>
+      preflightEval(ctx.db, ctx.ch, ctx.session.user.id, input),
+    ),
+
+  // The exact fields + rendered prompt a score row's judge received.
+  judgeInput: protectedProcedure
+    .input(z.object({ evalId: z.string(), scoreId: z.string() }))
+    .query(({ ctx, input }) =>
+      getJudgeInput(ctx.db, ctx.ch, ctx.session.user.id, input),
     ),
 
   score: protectedProcedure

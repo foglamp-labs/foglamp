@@ -7,6 +7,10 @@ import {
 	getAgentList,
 	getAgentNames,
 } from "../services/agents";
+import {
+	listPromptVersions,
+	promptSlotExamples,
+} from "../services/promptVersions";
 
 export const agentsRouter = router({
 	list: protectedProcedure
@@ -81,4 +85,18 @@ export const agentsRouter = router({
 				to,
 			});
 		}),
+
+	// Inferred prompt versions for one agent, or every agent's when no agent is
+	// given (all time; not range-bound).
+	promptVersions: protectedProcedure
+		.input(z.object({ projectId: z.string(), agentName: z.string().optional() }))
+		.query(({ ctx, input }) =>
+			listPromptVersions(ctx.db, ctx.session.user.id, input),
+		),
+	// What a version's slots hold in practice (examples per slot).
+	promptSlotExamples: protectedProcedure
+		.input(z.object({ projectId: z.string(), versionId: z.string() }))
+		.query(({ ctx, input }) =>
+			promptSlotExamples(ctx.db, ctx.session.user.id, input),
+		),
 });

@@ -136,7 +136,6 @@ export function SettingsClient() {
             projectId &&
             !noKeys && (
               <Button
-                size="sm"
                 onClick={() => setKeyDialogOpen(true)}
                 variant="secondary"
               >
@@ -270,11 +269,11 @@ export function SettingsClient() {
             >
               <TableHeader>
                 <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead className="w-44">Status</TableHead>
+                  <TableHead className="w-96">Name</TableHead>
+                  <TableHead className="w-48">Status</TableHead>
                   <TableHead className="w-44">Last used</TableHead>
                   <TableHead className="w-44">Created</TableHead>
-                  <TableHead className="w-28" />
+                  <TableHead className="w-24" />
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -288,7 +287,7 @@ export function SettingsClient() {
                 ) : (
                   keyRows.map((k) => (
                     <TableRow key={k.id}>
-                      <TableCell className="font-medium flex flex-col gap-0.75 py-2.5">
+                      <TableCell className="font-normal flex flex-col gap-1 py-2.5">
                         {k.name}{" "}
                         <span className="font-mono text-[11px] text-muted-foreground/50">
                           {k.keyPrefix}
@@ -319,7 +318,7 @@ export function SettingsClient() {
                           addSuffix: true,
                         })}
                       </TableCell>
-                      <TableCell align="right" className="py-0">
+                      <TableCell className="py-0">
                         {!k.revokedAt && (
                           <Button
                             variant="ghost-destructive"

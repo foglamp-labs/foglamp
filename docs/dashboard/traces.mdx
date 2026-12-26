@@ -18,6 +18,13 @@ span count, tokens, duration, cost, and when it ran. Errored traces get a red
 badge; cleanly **aborted** traces (see below) get an amber one. Click a row to
 open the trace.
 
+Filter by agent, model, workflow, customer, or a metadata key/value. The
+**+ Filter** menu also offers **Prompt version**, which narrows the list to
+the runs that used one inferred
+[prompt version](/dashboard/agents#prompt-versions). With an agent picked it
+lists that agent's versions; otherwise every agent's, and choosing one also
+selects its agent.
+
 ## Waterfall
 
 Each span is a row, indented under its parent, so nested tool calls and steps
@@ -59,6 +66,9 @@ the span, it shows:
 - **Provider signals**: when captured, rate-limit headroom, the model build
   fingerprint, safety ratings, and grounding sources.
 - **Tools available**: the tools the model was offered for the call.
+- **System prompt**: on the run's root span, the system prompt or agent
+  instructions the run started with, rendered as markdown, with a link to the
+  agent's [prompt version](/dashboard/agents#prompt-versions).
 - **Payloads**: the captured `input` and `output`, pretty-printed, in a
   scrollable block (subject to
   [`recordInputs`/`recordOutputs`](/sdk/configuration)).

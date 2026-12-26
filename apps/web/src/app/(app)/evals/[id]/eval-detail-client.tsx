@@ -17,6 +17,7 @@ import {
 } from "@foglamp/ui/components/dialog";
 import { Field, FieldLabel } from "@foglamp/ui/components/field";
 import { Input } from "@foglamp/ui/components/input";
+import { Skeleton } from "@foglamp/ui/components/skeleton";
 import {
   Table,
   TableBody,
@@ -27,7 +28,6 @@ import {
 } from "@foglamp/ui/components/table";
 import { cn } from "@foglamp/ui/lib/utils";
 import {
-  IconAffiliate,
   IconAffiliateFilled,
   IconAlertTriangle,
   IconArrowUpRight,
@@ -38,29 +38,28 @@ import {
   IconForbidFilled,
   IconGauge,
   IconGaugeFilled,
-  IconGhostFilled,
+  IconScaleFilled,
   IconPencilFilled,
   IconPercentage,
   IconScissors,
-  IconTool,
-  IconStack2,
   IconStack2Filled,
   IconTargetArrow,
-  IconUserFilled,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Streamdown } from "streamdown";
 
+import { AgentIcon } from "@/components/app/agent-icon";
+import { DRAWER_BUTTON_CLASS } from "@/components/app/button-styles";
 import { ContextChip } from "@/components/app/context-chip";
-import { CopyButton } from "@/components/app/copy-button";
+import { PromptVersionChip } from "@/components/app/prompt-version-chip";
 import {
   PaginationFooter,
   SortableHead,
   useTableSort,
+  Toolbar,
 } from "@/components/app/data-table";
 import { HeatCell } from "@/components/app/heat-cell";
 import {
@@ -68,8 +67,8 @@ import {
   useEntranceOnce,
   useSkeletonShown,
 } from "@/components/app/hooks";
-import { markdownComponents } from "@/components/app/markdown";
 import { navItem } from "@/components/app/nav";
+import { ClampedBody } from "@/components/app/payload-view";
 import {
   EmptyState,
   NoProject,
@@ -78,16 +77,24 @@ import {
   TableRowsSkeleton,
 } from "@/components/app/page-parts";
 import {
-  type Message,
-  type Part,
-  toMessages,
-} from "@/components/app/payload-messages";
-import { PayloadView } from "@/components/app/payload-view";
+  Bubble,
+  Conversation,
+  ConversationSkeleton,
+  DrawerColumns,
+  DrawerRow,
+  ExpandChevron,
+  FOCUSED_ROW_CLASS,
+  Meta,
+  OPEN_ROW_CLASS,
+  Transcript,
+  emptyOutputHint,
+} from "@/components/app/run-exchange";
 import { useProject } from "@/components/app/project-context";
+import { formatModelName, ModelLogo } from "@/components/model-logo";
 import { useRange } from "@/components/app/range-context";
 import { RangeControl } from "@/components/app/range-picker";
 import { RelativeTime } from "@/components/app/relative-time";
-import { formatCost, formatDateTime } from "@/lib/format";
+import { formatCost, formatCostFixed, formatDateTime } from "@/lib/format";
 import { type RouterOutputs, trpc } from "@/utils/trpc";
 
 import {
@@ -99,6 +106,7 @@ import {
 import {
   EvalSettingsFields,
   type Provider,
+  passThresholdError,
   promptOverrideError,
   settingsParamError,
 } from "../eval-settings-fields";
@@ -106,8 +114,8 @@ import { FAMILY_ICON, presetMeta } from "../preset-meta";
 import { EvalChipPlaceholders } from "./chip-placeholders";
 
 type ScoreRow = RouterOutputs["evals"]["recentScores"]["scores"][number];
-// The deep-linked run comes from `evals.score`, which has no headline snippet.
-type BaseScoreRow = Omit<ScoreRow, "userMessage">;
+// The deep-linked run comes from `evals.score`; same shape, one row.
+type BaseScoreRow = ScoreRow;
 
 const PAGE_SIZES = [25, 50, 100];
 
@@ -115,6 +123,7 @@ const PAGE_SIZES = [25, 50, 100];
 const SKELETON_COLS = [
   { icon: true, w: "w-64" },
   { w: "w-10" },
+  { align: "right", w: "w-8" },
   { w: "w-72" },
   { align: "right", w: "w-12" },
   { align: "right", w: "w-14" },
@@ -134,6 +143,7 @@ type EditDraft = {
   judgeModel: string;
   judgeProvider: Provider;
   sampleRate: string;
+  passThreshold: string;
   substring: string;
   pattern: string;
   maxChars: string;
@@ -167,6 +177,7 @@ export function EvalDetailClient({ evalId }: { evalId: string }) {
     judgeModel: "",
     judgeProvider: "google",
     sampleRate: "0.1",
+    passThreshold: "0.7",
     substring: "",
     pattern: "",
     maxChars: "4000",
@@ -262,6 +273,7 @@ export function EvalDetailClient({ evalId }: { evalId: string }) {
       judgeModel: ev.model?.modelId ?? "",
       judgeProvider: (ev.model?.provider as Provider) ?? "google",
       sampleRate: String(ev.sampleRate),
+      passThreshold: String(ev.passThreshold),
       substring: params.substring != null ? String(params.substring) : "",
       pattern: params.pattern != null ? String(params.pattern) : "",
       maxChars: params.maxChars != null ? String(params.maxChars) : "4000",
@@ -302,6 +314,7 @@ export function EvalDetailClient({ evalId }: { evalId: string }) {
       evalId,
       name: draft.name.trim(),
       sampleRate: Number(draft.sampleRate),
+      passThreshold: isJudge ? Number(draft.passThreshold) : undefined,
       model: isJudge
         ? { provider: draft.judgeProvider, modelId: draft.judgeModel.trim() }
         : undefined,
@@ -377,53 +390,64 @@ export function EvalDetailClient({ evalId }: { evalId: string }) {
           range picker and Edit button aligned on the same row. Chip-shaped
           placeholders hold the layout until the eval loads; loading.tsx paints
           the same row. */}
-      <div
-        className={cn(
-          "mt-1 flex flex-wrap items-center justify-between gap-2 text-xs px-7",
-          entrance && "page-fade-in"
-        )}
+      <Toolbar
+        className={cn("mt-1 text-xs px-6", entrance && "page-fade-in")}
+        trailing={
+          <>
+            <RangeControl value={range} onChange={setRange} />
+            <Button variant="secondary" disabled={!ev} onClick={openEdit}>
+              <IconPencilFilled className="mb-px" />
+              Edit
+            </Button>
+          </>
+        }
       >
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {ev ? (
-            <>
+        {ev ? (
+          <>
+            <ContextChip
+              icon={CheckIcon}
+              iconClassName={cn(
+                "mb-px",
+                FAMILY_ICON[presetMeta(ev.presetId).family]
+              )}
+              label={checkName}
+            />
+            <ContextChip
+              icon={
+                ev.targetLevel === "span"
+                  ? IconStack2Filled
+                  : IconAffiliateFilled
+              }
+              label={ev.targetLevel === "span" ? "Span" : "Trace"}
+            />
+            <ContextChip
+              icon={IconPercentage}
+              label={`${Math.round(ev.sampleRate * 100)}% sampled`}
+            />
+            {ev.filters?.agentName && (
               <ContextChip
-                icon={CheckIcon}
-                iconClassName={cn(
-                  "mb-px",
-                  FAMILY_ICON[presetMeta(ev.presetId).family]
+                href={`/agents/${encodeURIComponent(ev.filters.agentName)}`}
+                icon={(p) => (
+                  <AgentIcon
+                    name={ev.filters?.agentName ?? ""}
+                    filled
+                    className={p.className}
+                  />
                 )}
-                label={checkName}
+                iconClassName=""
+                label={ev.filters.agentName}
               />
-              <ContextChip
-                icon={
-                  ev.targetLevel === "span"
-                    ? IconStack2Filled
-                    : IconAffiliateFilled
-                }
-                label={ev.targetLevel === "span" ? "Span" : "Trace"}
-              />
-              <ContextChip
-                icon={IconPercentage}
-                label={`${Math.round(ev.sampleRate * 100)}% sampled`}
-              />
-            </>
-          ) : (
-            <EvalChipPlaceholders />
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          <RangeControl value={range} onChange={setRange} />
-          <Button variant="secondary" disabled={!ev} onClick={openEdit}>
-            <IconPencilFilled className="mb-px" />
-            Edit
-          </Button>
-        </div>
-      </div>
+            )}
+          </>
+        ) : (
+          <EvalChipPlaceholders />
+        )}
+      </Toolbar>
 
       {/* Scoring health: when the worker can't score this eval (dead jobs, no
           provider key) say so up front with the actual reason. */}
       {ev && ev.status !== "ok" && (
-        <div className={cn("px-7", entrance && "page-fade-in")}>
+        <div className={cn("px-6", entrance && "page-fade-in")}>
           <Alert variant="destructive">
             <IconAlertTriangle />
             <AlertTitle>
@@ -431,7 +455,7 @@ export function EvalDetailClient({ evalId }: { evalId: string }) {
                 ? "Scoring is paused"
                 : "Scoring is failing"}
             </AlertTitle>
-            <AlertDescription className="break-words">
+            <AlertDescription className="wrap-break-word">
               {ev.status === "paused_no_key"
                 ? "Add an API key for the judge model's provider in the organization settings to resume."
                 : (ev.lastError ??
@@ -443,26 +467,10 @@ export function EvalDetailClient({ evalId }: { evalId: string }) {
 
       <div
         className={cn(
-          "grid gap-4 sm:grid-cols-2 lg:grid-cols-4 px-7",
+          "grid gap-4 sm:grid-cols-2 lg:grid-cols-4 px-6",
           entrance && "page-fade-in"
         )}
       >
-        <StatCard
-          icon={IconBoltFilled}
-          iconClassName="text-orange-500 dark:text-orange-500"
-          size="sm"
-          label="Scored"
-          value={totals.count}
-          formatValue={(n) => Math.round(n).toLocaleString("en-US")}
-        />
-        <StatCard
-          icon={IconGaugeFilled}
-          iconClassName="text-fuchsia-500 dark:text-fuchsia-500"
-          size="sm"
-          label="Avg score"
-          value={totals.avgScore ?? "—"}
-          formatValue={(n) => n.toFixed(2)}
-        />
         <StatCard
           icon={IconCircleCheckFilled}
           iconClassName="text-emerald-500 dark:text-emerald-500"
@@ -472,12 +480,28 @@ export function EvalDetailClient({ evalId }: { evalId: string }) {
           formatValue={(n) => `${Math.round(n * 100)}%`}
         />
         <StatCard
+          icon={IconGaugeFilled}
+          iconClassName="text-fuchsia-400 dark:text-fuchsia-500"
+          size="sm"
+          label="Avg score"
+          value={totals.avgScore ?? "—"}
+          formatValue={(n) => n.toFixed(2)}
+        />
+        <StatCard
           icon={IconCoinFilled}
-          iconClassName="text-yellow-400 dark:text-yellow-500"
+          iconClassName="text-amber-400 dark:text-yellow-500"
           size="sm"
           label="Eval spend"
           value={totals.cost ?? "—"}
-          formatValue={(n) => formatCost(n, 4)}
+          formatValue={(n) => formatCostFixed(n, 4)}
+        />
+        <StatCard
+          icon={IconBoltFilled}
+          iconClassName="text-orange-500 dark:text-orange-500"
+          size="sm"
+          label="Scored"
+          value={totals.count}
+          formatValue={(n) => Math.round(n).toLocaleString("en-US")}
         />
       </div>
 
@@ -490,7 +514,7 @@ export function EvalDetailClient({ evalId }: { evalId: string }) {
         {!recent.isLoading && scores.length === 0 ? (
           <div
             className={cn(
-              "px-7",
+              "px-6",
               entrance && !recentSkeletonShown && "page-fade-in"
             )}
           >
@@ -514,13 +538,14 @@ export function EvalDetailClient({ evalId }: { evalId: string }) {
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-96">Run</TableHead>
+                  <TableHead className="w-20">Verdict</TableHead>
                   <SortableHead
                     sortKey="score"
                     sort={sort}
                     onSort={toggle}
-                    className="w-24"
+                    className="w-20 text-right"
                   >
-                    Verdict
+                    Score
                   </SortableHead>
                   <TableHead>Reason</TableHead>
                   <TableHead className="w-24 text-right">Cost</TableHead>
@@ -546,28 +571,33 @@ export function EvalDetailClient({ evalId }: { evalId: string }) {
                           className={cn(
                             "group",
                             // Open row + drawer read as one unit: no divider between them.
-                            isOpen && "border-b-0",
+                            isOpen && OPEN_ROW_CLASS,
                             // Deep-linked run: a soft tint (same as a selected
                             // preset card) rather than an edge bar.
-                            isFocused &&
-                              "bg-primary/5 dark:bg-primary/10 data-interactive:hover:bg-primary/10 dark:data-interactive:hover:bg-primary/15"
+                            isFocused && FOCUSED_ROW_CLASS
                           )}
                         >
                           {/* Content-first, like the traces list: the trace's user
                             message, falling back to the id. */}
-                          <TableCell className="h-12 font-medium">
+                          <TableCell className="h-12 font-normal">
                             <div className="flex items-center gap-2">
-                              {/* Expand affordance (agents page convention): muted chevron
-                                that brightens on hover and turns when open. */}
-                              <IconChevronRight
-                                className={cn(
-                                  "size-3.5 shrink-0 text-muted-foreground/50 transition-[transform,color] group-hover:text-muted-foreground",
-                                  isOpen && "rotate-90 text-muted-foreground"
-                                )}
-                              />
+                              <ExpandChevron open={isOpen} />
                               <span className="truncate">
                                 {s.userMessage ?? s.traceId}
                               </span>
+                              {/* Which prompt version the run used. Stop the
+                                click so the link doesn't also toggle the row. */}
+                              {s.promptVersion && (
+                                <span
+                                  className="shrink-0"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <PromptVersionChip
+                                    version={s.promptVersion}
+                                    agentName={s.agentName}
+                                  />
+                                </span>
+                              )}
                             </div>
                           </TableCell>
                           {/* Colored text, no pill — same weight in every row. */}
@@ -588,14 +618,25 @@ export function EvalDetailClient({ evalId }: { evalId: string }) {
                                 )}
                                 {s.passed ? "Pass" : "Fail"}
                               </span>
-                            ) : s.score !== null ? (
+                            ) : s.label === "skipped" ? (
+                              <span className="text-sm text-muted-foreground">
+                                Skipped
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground/40">
+                                —
+                              </span>
+                            )}
+                          </TableCell>
+                          {/* The judge's number on its own, so the verdict reads
+                            the same for scored and pass/fail-only evals. */}
+                          <TableCell className="text-right tabular-nums">
+                            {s.score !== null ? (
                               <span
                                 className={cn(
-                                  "tabular-nums",
-                                  s.score >= 0.9
-                                    ? "text-emerald-600 dark:text-emerald-400"
-                                    : s.score < 0.5 &&
-                                        "text-rose-600 dark:text-rose-400"
+                                  s.passed !== null && !s.passed
+                                    ? "text-rose-600 dark:text-rose-400"
+                                    : "text-muted-foreground"
                                 )}
                               >
                                 {s.score.toFixed(2)}
@@ -617,7 +658,7 @@ export function EvalDetailClient({ evalId }: { evalId: string }) {
                           >
                             {s.cost == null || s.cost <= 0
                               ? "—"
-                              : formatCost(s.cost, 4)}
+                              : formatCostFixed(s.cost, 4)}
                           </HeatCell>
                           <TableCell className="text-right text-muted-foreground">
                             <RelativeTime value={s.scoredAt} />
@@ -627,7 +668,7 @@ export function EvalDetailClient({ evalId }: { evalId: string }) {
                           <ScoreDetail
                             score={s}
                             projectId={projectId}
-                            colSpan={5}
+                            colSpan={6}
                           />
                         )}
                       </Fragment>
@@ -685,6 +726,7 @@ export function EvalDetailClient({ evalId }: { evalId: string }) {
               judgeModel={draft.judgeModel}
               judgeProvider={draft.judgeProvider}
               sampleRate={draft.sampleRate}
+              passThreshold={draft.passThreshold}
               substring={draft.substring}
               pattern={draft.pattern}
               maxChars={draft.maxChars}
@@ -716,7 +758,8 @@ export function EvalDetailClient({ evalId }: { evalId: string }) {
                 !!promptOverrideError(
                   ev ? { id: ev.presetId, source: ev.scorerSource } : null,
                   draft.promptOverride
-                )
+                ) ||
+                (isJudge && !!passThresholdError(draft.passThreshold))
               }
               onClick={saveEdit}
             >
@@ -742,17 +785,9 @@ function ScoreDetail({
   colSpan: number;
 }) {
   return (
-    <TableRow className="hover:bg-transparent">
-      {/* px-8 matches the row cells' inset so the drawer's content lines up
-          with the row text; the hairline + tint make it read as a drawer
-          under the open row. */}
-      <TableCell
-        colSpan={colSpan}
-        className="border-t border-border/50 bg-muted/30 px-8 py-5 dark:border-border/40"
-      >
-        <RunExchange score={score} projectId={projectId} />
-      </TableCell>
-    </TableRow>
+    <DrawerRow colSpan={colSpan} className="pt-6">
+      <RunExchange score={score} projectId={projectId} />
+    </DrawerRow>
   );
 }
 
@@ -777,49 +812,204 @@ function RunExchange({
       : undefined;
   const root = spans.find((s) => !s.parentSpanId) ?? spans[0];
   const glimpse = target ?? root;
+  // A judged run shows the exact prompt the model graded (rendered from the
+  // eval's template) rather than the trace's transcript — that's what the
+  // reason refers to. Code checks and skipped rows keep the conversation.
+  const judged = score.scorer === "llm" && score.label !== "skipped";
 
   return (
-    <div className="flex flex-col gap-6 lg:flex-row lg:gap-8">
-      <Judgment score={score} />
-      <div className="min-w-0 flex-1">
-        {detail.isLoading ? (
-          <span className="text-xs text-muted-foreground">Loading trace…</span>
-        ) : !glimpse ? (
-          <span className="text-xs text-muted-foreground">
-            Trace payload unavailable.
+    <DrawerColumns overview={<Judgment score={score} showReason={!judged} />}>
+      {judged ? (
+        <JudgeInput score={score} />
+      ) : detail.isLoading ? (
+        <ConversationSkeleton />
+      ) : !glimpse ? (
+        <span className="text-xs text-muted-foreground">
+          Trace payload unavailable.
+        </span>
+      ) : (
+        <Conversation
+          input={glimpse.input}
+          output={glimpse.output}
+          emptyHint={emptyOutputHint(spans)}
+          clamp={ROW_CLAMP_HEIGHT}
+        />
+      )}
+    </DrawerColumns>
+  );
+}
+
+/** The right column for a judged run: the exact material the judge graded,
+ * laid out in the order the template presents it. Instruction text reads as
+ * the rubric; each placeholder becomes a labelled section rendered the same
+ * way the trace's own exchange is (transcript for the input, a bubble for the
+ * output), so an empty field is a visible gap rather than a blank line in a
+ * wall of prompt. The judge's reason sits right above the output it is
+ * about; the raw prompt stays available at the bottom. */
+function JudgeInput({ score }: { score: BaseScoreRow }) {
+  const q = useQuery(
+    trpc.evals.judgeInput.queryOptions({
+      evalId: score.evalId,
+      scoreId: score.scoreId,
+    })
+  );
+  if (q.isLoading) return <JudgeInputSkeleton />;
+  const d = q.data;
+  if (!d || !d.prompt) {
+    return (
+      <span className="text-xs text-muted-foreground">
+        Judge input unavailable. The trace may have expired.
+      </span>
+    );
+  }
+  const { text: reason } = splitReason(score.reason);
+  const PresetIcon = presetMeta(d.preset.id).icon;
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="inline-flex items-center gap-1.5 text-sm font-medium">
+          <PresetIcon className="size-3 shrink-0" />
+          {d.preset.name}
+        </span>
+        {d.truncated && (
+          <span className="text-xs text-amber-600 dark:text-amber-400">
+            truncated before judging
           </span>
-        ) : (
-          <Conversation
-            input={glimpse.input}
-            output={glimpse.output}
-            emptyHint={emptyOutputHint(spans)}
-          />
         )}
       </div>
+
+      {d.segments.map((seg, i) =>
+        seg.kind === "text" ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: positional template segments
+          <JudgeSection key={`t${i}`} label="Rubric">
+            <p className="whitespace-pre-wrap wrap-break-word text-[13px] leading-relaxed text-muted-foreground">
+              {seg.text}
+            </p>
+          </JudgeSection>
+        ) : (
+          // biome-ignore lint/suspicious/noArrayIndexKey: positional template segments
+          <JudgeSection key={`f${i}`} label={FIELD_LABEL[seg.field]}>
+            <JudgeField
+              field={seg.field}
+              value={d.fields[seg.field]}
+              reason={seg.field === "output" ? reason : undefined}
+            />
+          </JudgeSection>
+        )
+      )}
+
+      <details className="group/raw">
+        <summary className="flex h-5 cursor-pointer select-none items-center gap-2 text-xs text-muted-foreground hover:text-foreground">
+          <IconChevronRight className="size-3.5 transition-transform group-open/raw:rotate-90" />
+          Raw prompt
+        </summary>
+        <pre className="mt-3 max-h-128 overflow-auto whitespace-pre-wrap wrap-break-word rounded-lg border bg-muted/30 p-3 font-mono text-xs leading-relaxed">
+          {d.prompt}
+        </pre>
+      </details>
     </div>
   );
 }
 
-function Meta({
+// Roughly ten lines of 13px relaxed text. Past this an expanded row's input
+// or output folds behind a "Show more" (the trace inspector's) instead of
+// pushing the rest of the table off the screen.
+const ROW_CLAMP_HEIGHT = 220;
+
+const FIELD_LABEL = {
+  input: "Input",
+  output: "Output",
+  context: "Context",
+  reference: "Reference",
+  tools: "Tools",
+} as const;
+
+/** What the judge would have been missing. Same wording as the worker's skip
+ * reasons so a near-miss reads like the skipped rows in the table. */
+const FIELD_EMPTY = {
+  input: "No input was captured for this run.",
+  output: "The run has no output to grade.",
+  context: "No retrieved context found in the trace.",
+  reference: "No reference answer in the trace metadata.",
+  tools: "No tool calls in this run.",
+} as const;
+
+function JudgeSection({
   label,
-  value,
-  className,
+  children,
 }: {
   label: string;
-  value: React.ReactNode;
-  className?: string;
+  children: React.ReactNode;
 }) {
   return (
-    <div className={cn("flex min-w-0 flex-col gap-1", className)}>
+    <div className="flex flex-col gap-2">
       <span className="text-xs text-muted-foreground">{label}</span>
-      <span className="min-w-0 text-[13px] tabular-nums">{value}</span>
+      {children}
     </div>
+  );
+}
+
+function JudgeField({
+  field,
+  value,
+  reason,
+}: {
+  field: keyof typeof FIELD_LABEL;
+  value: string | undefined;
+  reason?: string;
+}) {
+  const text = value?.trim() ?? "";
+  if (!text) {
+    return (
+      <p className="text-[13px] text-rose-600 italic dark:text-rose-400">
+        {FIELD_EMPTY[field]}
+      </p>
+    );
+  }
+  if (field === "input") {
+    return (
+      <ClampedBody maxHeight={ROW_CLAMP_HEIGHT}>
+        <Transcript input={text} />
+      </ClampedBody>
+    );
+  }
+  if (field === "output") {
+    return (
+      <div className="flex flex-col gap-4">
+        {reason && (
+          <div className="rounded-lg border border-dashed px-3 py-2">
+            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+              <IconScaleFilled className="size-3 shrink-0 mb-px" />
+              Judge's reason
+            </span>
+            <p className="mt-1 whitespace-pre-wrap wrap-break-word text-[13px] leading-relaxed">
+              {reason}
+            </p>
+          </div>
+        )}
+        <ClampedBody maxHeight={ROW_CLAMP_HEIGHT}>
+          <Bubble who="assistant" text={text} />
+        </ClampedBody>
+      </div>
+    );
+  }
+  return (
+    <pre className="max-h-96 overflow-auto whitespace-pre-wrap wrap-break-word rounded-lg border bg-muted/30 p-3 text-xs leading-relaxed">
+      {text}
+    </pre>
   );
 }
 
 /** The left column: verdict, score, judge, cost, when, what was scored, and
  * the full reason — each under a field label, like a trace's overview. */
-function Judgment({ score }: { score: BaseScoreRow }) {
+function Judgment({
+  score,
+  showReason = true,
+}: {
+  score: BaseScoreRow;
+  showReason?: boolean;
+}) {
   const { text, truncated } = splitReason(score.reason);
   const isSpan = score.targetType === "span";
   const href = isSpan
@@ -827,308 +1017,153 @@ function Judgment({ score }: { score: BaseScoreRow }) {
         score.targetId
       )}`
     : `/traces/${encodeURIComponent(score.traceId)}`;
-  const LevelIcon = isSpan ? IconStack2 : IconAffiliate;
+  const showCost = score.cost != null && score.cost > 0;
   return (
-    <div className="flex shrink-0 flex-col gap-4 lg:w-72">
+    <>
+      <div className="flex flex-col gap-2">
+        <div className="flex h-5 flex-wrap items-center gap-2">
+          {/* Same plain verdict/score treatment as the table cell. */}
+          {score.passed !== null && (
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 text-sm font-medium",
+                score.passed
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : "text-rose-600 dark:text-rose-400"
+              )}
+            >
+              {score.passed ? (
+                <IconCircleCheckFilled className="size-3.25" />
+              ) : (
+                <IconForbidFilled className="size-3.25" />
+              )}
+              {score.passed ? "Pass" : "Fail"}
+            </span>
+          )}
+          {score.score !== null && (
+            <span
+              className={cn(
+                "text-sm tabular-nums",
+                score.score >= 0.9
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : score.score < 0.5
+                    ? "text-rose-600 dark:text-rose-400"
+                    : "text-foreground"
+              )}
+            >
+              {score.score.toFixed(2)}
+            </span>
+          )}
+          {truncated && (
+            <Badge variant="amber">
+              <IconScissors />
+              judged on truncated payload
+            </Badge>
+          )}
+        </div>
+        {showReason && text && (
+          <p className="whitespace-pre-wrap wrap-break-word text-balance text-[13px] leading-relaxed">
+            {text}
+          </p>
+        )}
+      </div>
       <div className="grid grid-cols-2 gap-4">
-        {score.passed !== null && (
-          <Meta
-            label="Verdict"
-            value={
-              <Badge variant={score.passed ? "emerald" : "rose"}>
-                {score.passed ? <IconCircleCheckFilled /> : <IconForbidFilled />}
-                {score.passed ? "pass" : "fail"}
-              </Badge>
-            }
-          />
-        )}
-        {score.score !== null && (
-          <Meta
-            label="Score"
-            value={
-              <Badge variant="secondary">
-                <IconGauge />
-                {score.score.toFixed(2)}
-              </Badge>
-            }
-          />
-        )}
         <Meta
           label="Scored"
           value={formatDateTime(score.scoredAt)}
           className="col-span-2"
         />
+        {score.promptVersion && (
+          <Meta
+            label="Prompt version"
+            className="col-span-2"
+            value={
+              <PromptVersionChip
+                version={score.promptVersion}
+                agentName={score.agentName}
+              />
+            }
+          />
+        )}
         {score.modelId && (
           <Meta
             label="Judge"
-            value={<span className="font-mono truncate">{score.modelId}</span>}
-          />
-        )}
-        <Meta
-          label="Cost"
-          value={
-            score.cost != null && score.cost > 0
-              ? formatCost(score.cost, 4)
-              : "—"
-          }
-        />
-        <Meta
-          label={isSpan ? "Span" : "Trace"}
-          className="col-span-2"
-          value={
-            <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
-              <LevelIcon className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate font-mono">
-                {isSpan ? score.targetId : score.traceId}
-              </span>
-            </span>
-          }
-        />
-        {(text || truncated) && (
-          <Meta
-            label="Reason"
-            className="col-span-2 border-t border-border/40 pt-4"
+            className="col-span-2"
             value={
-              <span className="flex flex-col gap-2">
-                {truncated && (
-                  <Badge variant="amber" className="w-fit">
-                    <IconScissors />
-                    judged on truncated payload
-                  </Badge>
-                )}
-                {text && (
-                  <span className="whitespace-pre-wrap wrap-break-word leading-relaxed">
-                    {text}
-                  </span>
-                )}
+              <span className="flex min-w-0 items-center gap-1.5">
+                <ModelLogo
+                  modelId={score.modelId}
+                  className="size-3 shrink-0"
+                />
+                <span className="truncate" title={score.modelId}>
+                  {formatModelName(score.modelId)}
+                </span>
               </span>
             }
+          />
+        )}
+        {showCost && (
+          <Meta
+            label="Cost"
+            className="col-span-2"
+            value={formatCost(score.cost as number, 4)}
           />
         )}
       </div>
       <Button
         size="sm"
         variant="secondary"
-        className="w-fit"
+        className={cn("w-fit mt-3", DRAWER_BUTTON_CLASS)}
         // biome-ignore lint/suspicious/noExplicitAny: typed-routes string href
         render={<Link href={href as any} />}
       >
-        See full trace
-        <IconArrowUpRight />
+        <IconAffiliateFilled className="text-[#8b5e34] dark:text-[#c9a888]" />
+        See trace
+        <IconArrowUpRight className="mt-px" />
       </Button>
-    </div>
+    </>
   );
 }
 
-/** The scored exchange as a conversation. Earlier history folds behind a
- * disclosure so the drawer opens on the latest user turn and the answer;
- * payloads that aren't message-shaped fall back to the raw viewer. */
-function Conversation({
-  input,
-  output,
-  emptyHint,
-}: {
-  input: string | null | undefined;
-  output: string | null | undefined;
-  emptyHint: string;
-}) {
-  const messages = useMemo(
-    () => (input ? toMessages(input) : null),
-    [input]
-  );
-  const outMessages = useMemo(
-    () => (output ? toMessages(output) : null),
-    [output]
-  );
-  let lastUser = -1;
-  if (messages) {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i]?.role === "user") {
-        lastUser = i;
-        break;
-      }
-    }
-  }
-  const history = messages && lastUser > 0 ? messages.slice(0, lastUser) : [];
-  const current = messages ? messages.slice(Math.max(0, lastUser)) : [];
-  const outputText = outMessages ? messagesText(outMessages) : "";
-
+/** Mirrors JudgeInput: header, rubric, input transcript, reason and output. */
+function JudgeInputSkeleton() {
+  // The drawer row sits on bg-neutral-100, which is the skeleton's own
+  // bg-muted in light mode — use the avatar placeholders' tint so the
+  // bars actually read against it (same trick as ConversationSkeleton).
+  const label = <Skeleton className="h-3 w-12 bg-muted-foreground/15" />;
   return (
-    <div className="flex flex-col gap-4">
-      {!input ? null : !messages ? (
-        <div className="max-h-80 overflow-x-hidden overflow-y-auto rounded-lg shadow-(--custom-shadow)">
-          <PayloadView value={input} />
-        </div>
-      ) : (
-        <>
-          {history.length > 0 && (
-            <details className="group/history">
-              <summary className="flex cursor-pointer select-none items-center gap-2 text-xs text-muted-foreground hover:text-foreground">
-                <IconChevronRight className="size-3.5 transition-transform group-open/history:rotate-90" />
-                {history.length} earlier{" "}
-                {history.length === 1 ? "message" : "messages"}
-              </summary>
-              <div className="mt-4 flex flex-col gap-4">
-                {history.map((m, i) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: positional transcript
-                  <Turn key={i} message={m} />
-                ))}
-              </div>
-            </details>
-          )}
-          {current.map((m, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: positional transcript
-            <Turn key={i} message={m} />
-          ))}
-        </>
-      )}
-      {outputText ? (
-        <Bubble who="assistant" text={outputText} />
-      ) : output && !outMessages ? (
-        <div className="max-h-80 overflow-x-hidden overflow-y-auto rounded-lg shadow-(--custom-shadow)">
-          <PayloadView value={output} />
-        </div>
-      ) : (
-        <div className="flex gap-3">
-          <Avatar who="assistant" />
-          <p className="inline-flex items-center gap-1.5 px-1 text-sm text-muted-foreground italic">
-            <IconTool className="size-3.5 shrink-0 text-muted-foreground/60" />
-            {emptyHint}
-          </p>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function partsText(parts: Part[]): string {
-  return parts
-    .filter((p): p is Extract<Part, { kind: "text" }> => p.kind === "text")
-    .map((p) => p.text)
-    .join("\n\n")
-    .trim();
-}
-function messagesText(messages: Message[]): string {
-  return messages
-    .filter((m) => m.role !== "user" && m.role !== "system")
-    .map((m) => partsText(m.parts))
-    .filter(Boolean)
-    .join("\n\n");
-}
-
-/** One message of the transcript. User turns get the bubble, assistant turns
- * prose; tool calls and results collapse to chips; system prompts and other
- * roles show as a muted note. */
-function Turn({ message }: { message: Message }) {
-  const text = partsText(message.parts);
-  const tools = message.parts.filter(
-    (p) =>
-      p.kind === "tool-call" || p.kind === "tool-result" || p.kind === "tool-error"
-  ) as Extract<Part, { kind: "tool-call" | "tool-result" | "tool-error" }>[];
-  if (message.role === "user") {
-    return <Bubble who="user" text={text || "(no text)"} />;
-  }
-  if (message.role === "assistant" || message.role === null) {
-    return (
-      <div className="flex flex-col gap-2">
-        {text && <Bubble who="assistant" text={text} />}
-        {tools.length > 0 && <ToolChips tools={tools} />}
+    <div className="flex flex-col gap-5">
+      <div className="flex items-center gap-1.5">
+        <Skeleton className="size-3 rounded-full bg-muted-foreground/15" />
+        <Skeleton className="h-4 w-32 bg-muted-foreground/15" />
       </div>
-    );
-  }
-  if (tools.length > 0 && !text) return <ToolChips tools={tools} />;
-  return (
-    <div className="flex gap-3">
-      <span className="w-6 shrink-0 text-right text-[10px] font-medium uppercase leading-6 text-muted-foreground/60">
-        {message.role}
-      </span>
-      <p className="max-h-40 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap wrap-break-word px-1 text-xs text-muted-foreground">
-        {text || JSON.stringify(message.parts)}
-      </p>
-    </div>
-  );
-}
-
-function ToolChips({
-  tools,
-}: {
-  tools: Extract<Part, { kind: "tool-call" | "tool-result" | "tool-error" }>[];
-}) {
-  return (
-    <div className="flex flex-wrap items-center gap-1.5 pl-9">
-      {tools.map((t, i) => (
-        <span
-          // biome-ignore lint/suspicious/noArrayIndexKey: positional
-          key={i}
-          className={cn(
-            "inline-flex items-center gap-1 rounded-full border bg-card/40 px-2 py-0.5 text-xs text-muted-foreground",
-            t.kind === "tool-error" && "border-rose-500/40 text-rose-600 dark:text-rose-400"
-          )}
-        >
-          <IconTool className="size-3 shrink-0" />
-          <span className="max-w-40 truncate font-mono">{t.name}</span>
-          {t.kind !== "tool-call" && (
-            <span className="text-muted-foreground/60">
-              {t.kind === "tool-error" ? "error" : "result"}
-            </span>
-          )}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-function Avatar({ who }: { who: "user" | "assistant" }) {
-  const Icon = who === "user" ? IconUserFilled : IconGhostFilled;
-  return (
-    <div
-      className={cn(
-        who === "user" && "mt-1.5",
-        "flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground shadow-(--custom-shadow)"
-      )}
-    >
-      <Icon className="size-3.5" />
-    </div>
-  );
-}
-
-// Same bubble as the session page: user text in a card, assistant markdown
-// as prose with a hover copy button.
-function Bubble({
-  who,
-  text,
-}: {
-  who: "user" | "assistant";
-  text: string;
-}) {
-  const isUser = who === "user";
-  return (
-    <div className="group/bubble flex gap-3">
-      <Avatar who={who} />
-      <div
-        className={
-          isUser
-            ? "min-w-0 flex-1 corner-squircle rounded-lg squircle:rounded-2xl bg-card dark:bg-muted-foreground/20 shadow-(--custom-shadow) px-3 py-2.5"
-            : "min-w-0 flex-1 px-1 py-0"
-        }
-      >
-        {isUser ? (
-          <p className="whitespace-pre-wrap wrap-break-word text-sm">{text}</p>
-        ) : (
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0 flex-1 text-sm leading-relaxed [&_li]:my-0.5 [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-1.5 [&_pre]:my-2 [&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:pl-5 *:last:mb-0 [&>*:first-child>*:first-child]:mt-0 [&>*:first-child>*:first-child>*:first-child]:mt-0">
-              <Streamdown
-                components={markdownComponents}
-                controls={{ table: false }}
-              >
-                {text}
-              </Streamdown>
-            </div>
-            <div className="shrink-0 opacity-0 transition-opacity group-hover/bubble:opacity-100">
-              <CopyButton value={text} title="Copy output" />
-            </div>
+      <div className="flex flex-col gap-2">
+        {label}
+        <Skeleton className="h-3.5 w-full bg-muted-foreground/15" />
+        <Skeleton className="h-3.5 w-4/5 bg-muted-foreground/15" />
+      </div>
+      <div className="flex flex-col gap-2">
+        {label}
+        <div className="flex gap-3">
+          <div className="mt-1.5 size-6 shrink-0 animate-pulse rounded-full bg-muted-foreground/15" />
+          <Skeleton className="h-11 min-w-0 flex-1 corner-squircle rounded-lg squircle:rounded-2xl bg-muted-foreground/15" />
+        </div>
+      </div>
+      <div className="flex flex-col gap-2">
+        {label}
+        <div className="flex flex-col gap-2 rounded-lg border border-dashed px-3 py-2">
+          <Skeleton className="h-3 w-20 bg-muted-foreground/15" />
+          <Skeleton className="h-3.5 w-full bg-muted-foreground/15" />
+          <Skeleton className="h-3.5 w-3/4 bg-muted-foreground/15" />
+        </div>
+        <div className="flex gap-3">
+          <div className="size-6 shrink-0 animate-pulse rounded-full bg-muted-foreground/15" />
+          <div className="flex min-w-0 flex-1 flex-col gap-2 px-1 pt-1">
+            <Skeleton className="h-3.5 w-full bg-muted-foreground/15" />
+            <Skeleton className="h-3.5 w-11/12 bg-muted-foreground/15" />
+            <Skeleton className="h-3.5 w-2/3 bg-muted-foreground/15" />
           </div>
-        )}
+        </div>
       </div>
     </div>
   );
@@ -1141,14 +1176,6 @@ function splitReason(reason: string): { text: string; truncated: boolean } {
   return reason.startsWith(TRUNCATED_PREFIX)
     ? { text: reason.slice(TRUNCATED_PREFIX.length), truncated: true }
     : { text: reason, truncated: false };
-}
-
-/** Why a scored target has no output: an agent run that stopped after a tool
- * call never produced a final answer (the usual case for a blank root span). */
-function emptyOutputHint(spans: { spanType: string }[]): string {
-  return spans.some((s) => s.spanType === "tool")
-    ? "No final answer, the run ended after a tool call."
-    : "No output was recorded for this run.";
 }
 
 function FocusedRun({
@@ -1169,4 +1196,3 @@ function FocusedRun({
     </Card>
   );
 }
-

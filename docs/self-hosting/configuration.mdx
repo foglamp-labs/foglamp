@@ -90,12 +90,17 @@ Foggy turns on only when `GOOGLE_GENERATIVE_AI_API_KEY` is set.
 | Variable | Default | Description |
 | --- | --- | --- |
 | `GOOGLE_GENERATIVE_AI_API_KEY` | none | Gemini API key. Unset disables Foggy. |
-| `FOGGY_MODEL` | `gemini-3.7-flash` | Model used for chat. |
+| `FOGGY_MODEL` | `gemini-3.1-flash-lite` | Model used for chat. |
 | `FOGGY_DOCS_URL` | `https://docs.foglamp.dev` | Docs site Foggy fetches `llms.txt` / `llms-full.txt` from. |
 | `FOGGY_RPM` | `15` | Per-user requests per minute. |
 | `FOGGY_DAILY_LIMIT` | `200` | Per-user messages per day. |
 | `FOGGY_MAX_STEPS` | `6` | Max tool-use steps per answer. |
 | `FOGGY_MAX_OUTPUT_TOKENS` | `1500` | Output token cap per answer. |
+| `FOGGY_PUBLIC_RPM` | `5` | Landing-page Foggy: requests per minute per IP. |
+| `FOGGY_PUBLIC_DAILY_LIMIT` | `30` | Landing-page Foggy: messages per day per IP. |
+| `FOGGY_PUBLIC_GLOBAL_DAILY_LIMIT` | `2000` | Landing-page Foggy: messages per day across all visitors. |
+| `FOGGY_PUBLIC_MAX_STEPS` | `3` | Landing-page Foggy: max tool-use steps per answer. |
+| `FOGGY_PUBLIC_MAX_OUTPUT_TOKENS` | `700` | Landing-page Foggy: output token cap per answer. |
 | `FOGLAMP_API_KEY` | none | Optional: send Foggy's own LLM calls into a Foglamp project. |
 | `FOGLAMP_INGEST_URL` | none | Ingest endpoint for that key. |
 
@@ -119,6 +124,7 @@ Cloud console to `<BETTER_AUTH_URL>/api/auth/callback/google`.
 | `GOOGLE_CLIENT_ID` | OAuth client ID. |
 | `GOOGLE_CLIENT_SECRET` | OAuth client secret. |
 | `AUTH_DISABLE_EMAIL_PASSWORD` | Set to `true` to turn off email and password sign-in (e.g. Google and magic link only). Default: enabled. |
+| `AUTH_DISABLE_SIGNUP` | Set to `true` to refuse new accounts on every sign-in method (password, magic link, and Google). Existing users can still sign in. Default: sign-ups open. |
 
 ## Platform admin (optional)
 

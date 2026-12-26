@@ -30,12 +30,6 @@ import {
   FieldLabel,
 } from "@foglamp/ui/components/field";
 import { Input } from "@foglamp/ui/components/input";
-import {
-  Item,
-  ItemContent,
-  ItemGroup,
-  ItemTitle,
-} from "@foglamp/ui/components/item";
 import { ScrollArea } from "@foglamp/ui/components/scroll-area";
 import {
   Select,
@@ -65,6 +59,7 @@ import {
   thresholdFromInput,
   thresholdToInput,
   WINDOW_PRESETS,
+  windowLabel,
 } from "./alert-config";
 
 type AlertRow = RouterOutputs["alerts"]["list"][number];
@@ -146,11 +141,11 @@ export function AlertDetailsDialog({
         onOpenChange(false);
       },
       onError: (error) => toast.error(error.message),
-    })
+    }),
   );
 
   const patchRule = (
-    patch: Partial<Pick<Draft, "metric" | "comparison" | "threshold">>
+    patch: Partial<Pick<Draft, "metric" | "comparison" | "threshold">>,
   ) => {
     setDraft((current) => {
       const next = { ...current, ...patch };
@@ -224,6 +219,20 @@ export function AlertDetailsDialog({
           ...METRIC_META[draft.metric],
         },
         ...CREATABLE_METRIC_OPTIONS,
+      ];
+
+  // A legacy window (5m) still renders as the current value, but once changed
+  // away it is gone — the server rejects re-selecting a retired window.
+  const windowOptions = WINDOW_PRESETS.some(
+    (preset) => preset.value === draft.windowSeconds,
+  )
+    ? WINDOW_PRESETS
+    : [
+        {
+          value: draft.windowSeconds,
+          label: windowLabel(Number(draft.windowSeconds)),
+        },
+        ...WINDOW_PRESETS,
       ];
 
   return (
@@ -392,7 +401,7 @@ export function AlertDetailsDialog({
                       <SelectValue>
                         {(value) =>
                           COMPARISON_OPTIONS.find(
-                            (item) => item.value === value
+                            (item) => item.value === value,
                           )?.symbol
                         }
                       </SelectValue>
@@ -478,7 +487,7 @@ export function AlertDetailsDialog({
                     </SelectTrigger>
                     <SelectContent>
                       <SelectGroup>
-                        {WINDOW_PRESETS.map((preset) => (
+                        {windowOptions.map((preset) => (
                           <SelectItem key={preset.value} value={preset.value}>
                             {preset.label}
                           </SelectItem>
@@ -530,36 +539,41 @@ export function AlertDetailsDialog({
                 </EmptyHeader>
               </Empty>
             ) : (
-              <ItemGroup className="gap-2">
+              <ul className="flex flex-col gap-3 text-sm">
                 {history.data?.map((event) => (
-                  <Item key={event.id} variant="outline" size="sm">
-                    <ItemContent>
-                      <ItemTitle>
+                  <li key={event.id} className="flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-2">
                         <Badge
                           variant={event.type === "fired" ? "rose" : "emerald"}
                         >
                           {event.type === "fired" ? "Fired" : "Resolved"}
                         </Badge>
-                        <span className="font-normal text-muted-foreground">
+                        <span className="truncate text-muted-foreground">
                           {formatAlertMetricValue(alert.metric, event.value)} at
                           a{" "}
                           {formatAlertMetricValue(
                             alert.metric,
-                            event.threshold
+                            event.threshold,
                           )}{" "}
                           threshold
                         </span>
-                      </ItemTitle>
+                      </div>
                       <span
-                        className="text-xs text-muted-foreground"
+                        className="shrink-0 text-xs text-muted-foreground"
                         title={formatDateTime(event.createdAt)}
                       >
                         {formatRelative(event.createdAt)}
                       </span>
-                    </ItemContent>
-                  </Item>
+                    </div>
+                    {event.diagnosis?.summary ? (
+                      <p className="rounded-md bg-muted/50 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+                        {event.diagnosis.summary}
+                      </p>
+                    ) : null}
+                  </li>
                 ))}
-              </ItemGroup>
+              </ul>
             )}
           </section>
         </ScrollArea>

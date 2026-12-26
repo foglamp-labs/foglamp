@@ -37,9 +37,11 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { PromptVersionChip } from "@/components/app/prompt-version-chip";
 import { AgentIcon } from "@/components/app/agent-icon";
 import { useShikiHtml } from "@/components/app/code-block";
 import { ContextChip } from "@/components/app/context-chip";
+import { ModelChip } from "@/components/app/model-chip";
 import { CopyButton } from "@/components/app/copy-button";
 import { CustomerAvatar } from "@/components/app/customer-avatar";
 import {
@@ -103,6 +105,10 @@ type TraceSummary = {
   spanCount: number;
   errorCount: number;
   scores: TraceScore[];
+  /** Inferred prompt version of the root agent span, when the prompt job has
+   * seen it (see agents.promptVersions). */
+  promptVersion: { id: string; number: number } | null;
+  agentName: string | null;
 };
 
 export function TraceDetailClient({ traceId }: { traceId: string }) {
@@ -206,6 +212,7 @@ export function TraceDetailClient({ traceId }: { traceId: string }) {
   const ordered = useMemo(() => orderSpans(spans), [spans]);
   const window = useMemo(() => computeWindow(spans), [spans]);
   const subtreeStats = useMemo(() => computeSubtreeStats(spans), [spans]);
+  const models = useMemo(() => aggregateUsage(spans).models, [spans]);
 
   const active = spans.find((s) => s.spanId === selected) ?? null;
   const erroredSpans = spans.filter((s) => s.status === "error");
@@ -332,8 +339,18 @@ export function TraceDetailClient({ traceId }: { traceId: string }) {
       spanCount: spans.length,
       errorCount: erroredSpans.length,
       scores: traceScores,
+      promptVersion: detail.data?.promptVersion ?? null,
+      agentName: detail.data?.agentName ?? null,
     };
-  }, [spans, window.span, stats, erroredSpans.length, traceScores]);
+  }, [
+    spans,
+    window.span,
+    stats,
+    erroredSpans.length,
+    traceScores,
+    detail.data?.promptVersion,
+    detail.data?.agentName,
+  ]);
 
   // Select a span and reflect it in the URL (?span=) so the selection is
   // shareable; other params are preserved. Deselecting (null) falls back to the
@@ -481,7 +498,7 @@ export function TraceDetailClient({ traceId }: { traceId: string }) {
       {detail.isLoading && showSkeleton && (
         <div
           className={cn(
-            "mt-1 flex flex-wrap items-center gap-2 px-7",
+            "mt-1 flex flex-wrap items-center gap-2 px-6",
             entrance && "page-fade-in"
           )}
         >
@@ -493,73 +510,76 @@ export function TraceDetailClient({ traceId }: { traceId: string }) {
         </div>
       )}
 
-      {(ctx?.sessionId ||
-        ctx?.workflowName ||
-        ctx?.agentName ||
-        ctx?.customer) && (
-        <div
-          className={cn(
-            "mt-1 flex flex-wrap items-center gap-2 text-xs px-7",
-            entrance && !skeletonShown && "page-fade-in"
-          )}
-        >
-          {ctx.customer && (
-            <ContextChip
-              href={`/traces?customer=${encodeURIComponent(ctx.customer.id)}`}
-              icon={(p) => (
-                <CustomerAvatar
-                  customerId={ctx.customer!.id}
-                  customerName={ctx.customer!.name}
-                  imageUrl={ctx.customer!.imageUrl}
-                  filled
-                  className={p.className}
-                />
-              )}
-              iconClassName=""
-              label={ctx.customer.name ?? ctx.customer.id}
-            />
-          )}
-          {ctx.sessionId && (
-            <SessionChip
-              sessionId={ctx.sessionId}
-              prev={neighbors.data?.prev ?? null}
-              next={neighbors.data?.next ?? null}
-            />
-          )}
-          {ctx.workflowName && (
-            <ContextChip
-              href={`/workflows/${encodeURIComponent(ctx.workflowName)}`}
-              icon={IconSitemapFilled}
-              iconClassName="text-emerald-500"
-              label={ctx.workflowName}
-            />
-          )}
-          {ctx.workflowName && ctx.workflowRunId && (
-            // Deep-links to this run inside the workflow detail (?run=), so the
-            // trace's sibling traces in the same run are one hop away.
-            <ContextChip
-              href={`/workflows/${encodeURIComponent(ctx.workflowName)}?run=${encodeURIComponent(ctx.workflowRunId)}`}
-              icon={IconRoute}
-              iconClassName="text-emerald-500"
-              label={ctx.workflowRunId}
-            />
-          )}
-          {ctx.agentName && (
-            <ContextChip
-              href={`/agents/${encodeURIComponent(ctx.agentName)}`}
-              icon={(p) => (
-                <AgentIcon
-                  name={ctx.agentName}
-                  filled
-                  className={p.className}
-                />
-              )}
-              iconClassName=""
-              label={ctx.agentName}
-            />
-          )}
-        </div>
-      )}
+      {ctx &&
+        (ctx.sessionId ||
+          ctx.workflowName ||
+          ctx.agentName ||
+          ctx.customer ||
+          models.length > 0) && (
+          <div
+            className={cn(
+              "mt-1 flex flex-wrap items-center gap-2 text-xs px-6",
+              entrance && !skeletonShown && "page-fade-in"
+            )}
+          >
+            {ctx.customer && (
+              <ContextChip
+                href={`/traces?customer=${encodeURIComponent(ctx.customer.id)}`}
+                icon={(p) => (
+                  <CustomerAvatar
+                    customerId={ctx.customer!.id}
+                    customerName={ctx.customer!.name}
+                    imageUrl={ctx.customer!.imageUrl}
+                    filled
+                    className={p.className}
+                  />
+                )}
+                iconClassName=""
+                label={ctx.customer.name ?? ctx.customer.id}
+              />
+            )}
+            {ctx.sessionId && (
+              <SessionChip
+                sessionId={ctx.sessionId}
+                prev={neighbors.data?.prev ?? null}
+                next={neighbors.data?.next ?? null}
+              />
+            )}
+            {ctx.workflowName && (
+              <ContextChip
+                href={`/workflows/${encodeURIComponent(ctx.workflowName)}`}
+                icon={IconSitemapFilled}
+                iconClassName="text-emerald-500"
+                label={ctx.workflowName}
+              />
+            )}
+            {ctx.workflowName && ctx.workflowRunId && (
+              // Deep-links to this run inside the workflow detail (?run=), so the
+              // trace's sibling traces in the same run are one hop away.
+              <ContextChip
+                href={`/workflows/${encodeURIComponent(ctx.workflowName)}?run=${encodeURIComponent(ctx.workflowRunId)}`}
+                icon={IconRoute}
+                iconClassName="text-emerald-500"
+                label={ctx.workflowRunId}
+              />
+            )}
+            {ctx.agentName && (
+              <ContextChip
+                href={`/agents/${encodeURIComponent(ctx.agentName)}`}
+                icon={(p) => (
+                  <AgentIcon
+                    name={ctx.agentName}
+                    filled
+                    className={p.className}
+                  />
+                )}
+                iconClassName=""
+                label={ctx.agentName}
+              />
+            )}
+            <ModelChip models={models} />
+          </div>
+        )}
 
       {detail.isLoading ? (
         showSkeleton ? (
@@ -1294,6 +1314,7 @@ function spanFields(
           <TokenSplitBar
             input={span.inputTokens}
             cached={span.cachedInputTokens ?? 0}
+            reasoning={span.reasoningTokens ?? 0}
             output={span.outputTokens}
           />
         </span>,
@@ -1332,6 +1353,7 @@ function spanFields(
             <TokenSplitBar
               input={usage.input}
               cached={usage.cached}
+              reasoning={usage.reasoning}
               output={usage.output}
             />
           </span>,
@@ -1413,28 +1435,36 @@ function TtftSplitBar({
 }
 
 /** Token proportion strip + legend, in the cost-category palette — Input,
- * Cached input, and Output keep the same colors whether the strip is measuring
- * tokens or dollars, so the two breakdowns visibly rhyme. */
+ * Cached input, Reasoning, and Output keep the same colors whether the strip
+ * is measuring tokens or dollars, so the two breakdowns visibly rhyme. Cached
+ * input is carved out of the input count and reasoning out of the output
+ * count, which is how providers report them (and how the cost package bills
+ * them), so the strip still sums to the headline total. */
 function TokenSplitBar({
   input,
   cached,
+  reasoning = 0,
   output,
 }: {
   input: number;
   cached: number;
+  reasoning?: number;
   output: number;
 }) {
   const total = input + output;
   if (total <= 0) return null;
   const cachedPart = Math.min(Math.max(cached, 0), input);
   const fresh = input - cachedPart;
+  const reasoningPart = Math.min(Math.max(reasoning, 0), output);
+  const answer = output - reasoningPart;
   return (
     <BreakdownStrip
       format={formatTokens}
       parts={[
         { label: "Input", value: fresh, color: "#F97316" },
         { label: "Cached input", value: cachedPart, color: "#FDBA74" },
-        { label: "Output", value: output, color: "#0090FD" },
+        { label: "Reasoning", value: reasoningPart, color: "#93C5FD" },
+        { label: "Output", value: answer, color: "#0090FD" },
       ].filter((p) => p.value > 0)}
     />
   );
@@ -1473,12 +1503,14 @@ function costPartsOf(src: {
 function aggregateUsage(list: Span[]): {
   input: number;
   cached: number;
+  reasoning: number;
   output: number;
   models: { modelId: string; provider: string | null }[];
   costParts: CostPart[];
 } {
   let input = 0;
   let cached = 0;
+  let reasoning = 0;
   let output = 0;
   const sums = {
     promptCost: 0,
@@ -1496,6 +1528,7 @@ function aggregateUsage(list: Span[]): {
   for (const s of list) {
     input += s.inputTokens;
     cached += s.cachedInputTokens ?? 0;
+    reasoning += s.reasoningTokens ?? 0;
     output += s.outputTokens;
     sums.promptCost += s.promptCost ?? 0;
     sums.cacheReadCost += s.cacheReadCost ?? 0;
@@ -1510,6 +1543,7 @@ function aggregateUsage(list: Span[]): {
   return {
     input,
     cached,
+    reasoning,
     output,
     models: [...models].map(([modelId, provider]) => ({ modelId, provider })),
     costParts: costPartsOf(sums),
@@ -1789,6 +1823,7 @@ function DetailPanel({
           previousInput={previousInput}
           tall={tall}
           toolCounts={toolCounts}
+          trace={trace}
         />
       ) : null}
     </aside>
@@ -1955,6 +1990,7 @@ function TraceDetail({
                       <TokenSplitBar
                         input={usage.input}
                         cached={usage.cached}
+                        reasoning={usage.reasoning}
                         output={usage.output}
                       />
                     </span>
@@ -2012,6 +2048,22 @@ function TraceDetail({
                 />
               )}
 
+              {root?.systemPrompt && (
+                <Transcript
+                  label="System prompt"
+                  value={root.systemPrompt}
+                  trailing={
+                    <PromptVersionChip
+                      version={trace.promptVersion}
+                      agentName={trace.agentName}
+                    />
+                  }
+                  className={cn(
+                    "px-5 py-5",
+                    (root.input || root.output) && "border-b border-border/40"
+                  )}
+                />
+              )}
               {root?.input && (
                 <Transcript
                   label="Input"
@@ -2078,11 +2130,14 @@ function SpanDetail({
   previousInput,
   tall,
   toolCounts,
+  trace,
 }: {
   span: Span;
   /** All spans of the trace — agent containers aggregate their descendants
    * into the token/cost/model breakdowns. */
   spans: Span[];
+  /** Trace-level facts; carries the root prompt's inferred version. */
+  trace: TraceSummary | null;
   scores: TraceScore[];
   evalMeta: Map<string, EvalMeta>;
   presetName: Map<string, string>;
@@ -2124,16 +2179,17 @@ function SpanDetail({
     span.spanType === "agent"
       ? aggregateUsage(descendants).costParts
       : costPartsOf(span);
-  // Usage counters beyond the headline in/out tokens; shown only when present.
-  // `tok`-unit rows format as tokens (compact), the rest as plain counts.
+  // Usage counters with no segment in the Tokens strip above; shown only when
+  // present. Cached input and reasoning are *not* here — the strip carves them
+  // out of input and output — and cache-write stays because it is billed on
+  // top of the input count rather than being part of it. `tok`-unit rows
+  // format as tokens (compact), the rest as plain counts.
   const usageExtras = [
-    { label: "Cached input", value: span.cachedInputTokens, unit: " tok" },
     {
       label: "Cache-write input",
       value: span.cacheWriteInputTokens,
       unit: " tok",
     },
-    { label: "Reasoning", value: span.reasoningTokens, unit: " tok" },
     { label: "Images", value: span.imageCount, unit: "" },
     { label: "Web searches", value: span.webSearchCount, unit: "" },
     // No "Requests" row — it's 1 for virtually every LLM call, so it only ever
@@ -2318,8 +2374,8 @@ function SpanDetail({
                     )}
                   </div>
                   <CostStrip parts={costParts} />
-                  {/* The usage-count side of the breakdown — cached/reasoning
-                  tokens, retries — so the costs above have their volumes. */}
+                  {/* The usage-count side of the breakdown — cache writes,
+                  images, searches — so the costs above have their volumes. */}
                   {usageExtras.length > 0 && (
                     // The section wrapper's px-5 would inset this border —
                     // bleed back out so it spans edge to edge like the
@@ -2508,6 +2564,24 @@ function SpanDetail({
                 />
               )}
 
+              {/* The system prompt lives on the root agent span only. */}
+              {span.spanType === "agent" && span.systemPrompt && (
+                <Transcript
+                  label="System prompt"
+                  value={span.systemPrompt}
+                  trailing={
+                    <PromptVersionChip
+                      version={trace?.promptVersion ?? null}
+                      agentName={trace?.agentName ?? null}
+                    />
+                  }
+                  className={cn(
+                    "px-5 py-5",
+                    (span.input || span.output) && "border-b border-border/40"
+                  )}
+                />
+              )}
+
               {/* Readable transcript here; the Raw tab keeps the verbatim JSON. */}
               {span.input && (
                 <Transcript
@@ -2550,7 +2624,7 @@ function SpanDetail({
  * shown in full, never truncated. */
 function SpanRaw({ span }: { span: Span }) {
   const fields = useMemo(() => {
-    const { input, output, ...rest } = span;
+    const { input, output, systemPrompt: _systemPrompt, ...rest } = span;
     // Absent fields are noise here — the point of Raw is to show what was
     // captured, and a wall of nulls buries it.
     const present = Object.fromEntries(
@@ -2570,6 +2644,13 @@ function SpanRaw({ span }: { span: Span }) {
         value={fields}
         className="border-b border-border/40 px-5 py-5 pt-1"
       />
+      {span.systemPrompt && (
+        <Payload
+          label="System prompt"
+          value={span.systemPrompt}
+          className="border-b border-border/40 px-5 py-5"
+        />
+      )}
       {span.input && (
         <Payload
           label="Input"
@@ -2772,6 +2853,7 @@ function Transcript({
   label,
   value,
   previousValue,
+  trailing,
   className,
 }: {
   label: string;
@@ -2779,6 +2861,8 @@ function Transcript({
   /** Same payload from the previous LLM call — lets PayloadView fold the
    * unchanged message prefix (see its prop doc). */
   previousValue?: string | null;
+  /** Rendered beside the copy button (e.g. the prompt-version chip). */
+  trailing?: React.ReactNode;
   className?: string;
 }) {
   // Collapsed by default: the field grid and breakdowns above are the summary
@@ -2801,7 +2885,10 @@ function Transcript({
           {label}
           <span className="text-muted-foreground/60 tabular-nums">{hint}</span>
         </button>
-        <CopyButton value={value} title={`Copy ${label.toLowerCase()}`} />
+        <div className="flex items-center gap-1.5">
+          {trailing}
+          <CopyButton value={value} title={`Copy ${label.toLowerCase()}`} />
+        </div>
       </div>
       {open && <PayloadView value={value} previousValue={previousValue} />}
     </div>

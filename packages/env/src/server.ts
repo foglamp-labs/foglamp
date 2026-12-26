@@ -12,6 +12,10 @@ const serverSchema = {
   // An email-less self-host logs in via the seeded email+password admin.
   RESEND_API_KEY: z.string().min(1).optional(),
   RESEND_FROM_EMAIL: z.string().optional(),
+  // Recipient for the dev-toolbar "send test email" buttons. Unset → the
+  // feature is disabled (in production it additionally requires a platform
+  // admin caller).
+  TEST_EMAIL_TO: z.email().optional(),
 
   // --- Product analytics (hosted deployment; optional for self-hosts) ---
   POSTHOG_KEY: z.string().min(1).optional(),
@@ -60,11 +64,21 @@ const serverSchema = {
   // How often to check for due 1, 3, and 7 day onboarding notes.
   ONBOARDING_EMAIL_INTERVAL_MS: z.coerce.number().default(3_600_000),
 
+  // --- Weekly digest (Monday 08:00 UTC; the sweep polls hourly) ---
+  WEEKLY_DIGEST_INTERVAL_MS: z.coerce.number().default(3_600_000),
+  WEEKLY_DIGEST_FROM: z.string().default("Foglamp <digest@foglamp.dev>"),
+  // Model for the paid-tier summary paragraph; falls back to FOGGY_MODEL.
+  WEEKLY_DIGEST_MODEL: z.string().optional(),
+
   // --- Alerts (evaluator cron in apps/server) ---
   // How often the evaluator sweeps enabled rules; default every 60s.
   ALERT_EVAL_INTERVAL_MS: z.coerce.number().default(60_000),
   // Re-notify cooldown while a rule stays firing; default 1h.
   ALERT_RENOTIFY_MS: z.coerce.number().default(3_600_000),
+  // Model for the paid-tier alert auto-diagnosis narrative (platform Google
+  // key; the feature is off entirely when GOOGLE_GENERATIVE_AI_API_KEY is
+  // absent).
+  ALERT_DIAGNOSIS_MODEL: z.string().default("gemini-3.7-flash"),
 
   // --- Evals (scoring worker in apps/server; BYOK) ---
   // 32+ char secret used to AES-256-GCM encrypt provider API keys at rest.
@@ -82,6 +96,10 @@ const serverSchema = {
   EVAL_JUDGE_MAX_INPUT_CHARS: z.coerce.number().default(200_000),
   // Max eval_job rows an executor claims (and runs) per tick.
   EVAL_EXECUTOR_BATCH: z.coerce.number().default(5),
+
+  // --- Prompt versions (inference job in apps/server) ---
+  // How often the job rolls new system prompts into versions; default every 60s.
+  PROMPT_VERSION_INTERVAL_MS: z.coerce.number().default(60_000),
 
   // --- Billing (Stripe; org-scoped). Plugin enabled only when the secret is set. ---
   STRIPE_SECRET_KEY: z.string().min(1).optional(),
@@ -108,6 +126,13 @@ const serverSchema = {
     .string()
     .optional()
     .transform((v) => v === "true" || v === "1"),
+  // Refuse new accounts on every method (password, magic link, Google);
+  // existing users still sign in. The hosted deployment sets this while it
+  // winds down. Self-hosts leave it unset.
+  AUTH_DISABLE_SIGNUP: z
+    .string()
+    .optional()
+    .transform((v) => v === "true" || v === "1"),
 
   // --- Platform admin (hosted-operator dashboard) ---
   // Comma-separated emails allowed to see platform-wide stats. Unset (the
@@ -122,7 +147,7 @@ const serverSchema = {
   // Foggy is enabled only when a Google key is present; otherwise the chat
   // reports that it isn't configured.
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().min(1).optional(),
-  FOGGY_MODEL: z.string().default("gemini-3.7-flash"),
+  FOGGY_MODEL: z.string().default("gemini-3.1-flash-lite"),
   // Docs site Foggy's docs tool fetches llms.txt / llms-full.txt from.
   FOGGY_DOCS_URL: z.url().default("https://docs.foglamp.dev"),
   // Cost guardrails.
@@ -130,6 +155,14 @@ const serverSchema = {
   FOGGY_DAILY_LIMIT: z.coerce.number().default(200),
   FOGGY_MAX_STEPS: z.coerce.number().default(6),
   FOGGY_MAX_OUTPUT_TOKENS: z.coerce.number().default(1500),
+  // The public Foggy on the landing page (docs-only, no login). Tighter caps:
+  // per-IP per minute and per day, plus one global daily ceiling so a crawler
+  // hitting from many addresses still can't run up the bill.
+  FOGGY_PUBLIC_RPM: z.coerce.number().default(5),
+  FOGGY_PUBLIC_DAILY_LIMIT: z.coerce.number().default(30),
+  FOGGY_PUBLIC_GLOBAL_DAILY_LIMIT: z.coerce.number().default(2000),
+  FOGGY_PUBLIC_MAX_STEPS: z.coerce.number().default(3),
+  FOGGY_PUBLIC_MAX_OUTPUT_TOKENS: z.coerce.number().default(700),
 
   NODE_ENV: z
     .enum(["development", "production", "test"])
@@ -201,7 +234,7 @@ function parseAdditionalOrigins(rawOrigins?: string | null) {
 
 export function getTrustedAppOrigins(
   primaryOrigin: string,
-  additionalOrigins?: string | null
+  additionalOrigins?: string | null,
 ) {
   const origins = new Set<string>();
 

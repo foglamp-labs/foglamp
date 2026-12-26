@@ -10,7 +10,9 @@ import {
   type Icon,
   IconChartBar,
   IconChevronDown,
+  IconChevronRight,
   IconDotsVertical,
+  IconGhost2Filled,
   IconLogout,
   IconPlus,
 } from "@tabler/icons-react";
@@ -50,11 +52,16 @@ import { Spinner } from "@foglamp/ui/components/spinner";
 
 import { NoProject } from "@/components/app/page-parts";
 import { QuotaCard } from "@/components/app/quota-card";
+import { SunsetCard } from "@/components/app/sunset-card";
 
 import { FoglampHUD } from "foglamp/hud";
 
-import { DevBar, useNavIconVariant } from "./dev-toolbar";
+import { DevBar } from "./dev-toolbar";
 import { FoggyLauncher, FoggyWidget } from "./foggy/foggy-widget";
+import {
+  HeaderActionsSlotProvider,
+  LayoutReserveProvider,
+} from "./header-slot";
 import { account, nav } from "./nav";
 import { NewProjectDialog } from "./new-project-dialog";
 import { type PrefetchCtx, prefetchRoute } from "./prefetch";
@@ -88,7 +95,7 @@ function ProjectSwitcher() {
                 {project?.name ?? "Select project"}
               </span>
             </div>
-            <IconChevronDown className="ml-auto size-3.5 opacity-50" />
+            <IconChevronDown className="ml-auto size-3.5 opacity-15" />
           </DropdownMenuTrigger>
           <DropdownMenuContent
             align="start"
@@ -142,7 +149,7 @@ function NavUser() {
   return (
     <SidebarMenuItem>
       <DropdownMenu>
-        <DropdownMenuTrigger render={<SidebarMenuButton />}>
+        <DropdownMenuTrigger render={<SidebarMenuButton className="pr-1.5" />}>
           <Avatar size="xs">
             <AvatarImage src={image} alt={name} />
             <AvatarFallback>{initials(name)}</AvatarFallback>
@@ -151,7 +158,7 @@ function NavUser() {
           <div className="flex min-w-0 flex-1 flex-col text-left text-sm">
             <span className="truncate">{name}</span>
           </div>
-          <IconDotsVertical className="ml-auto size-4 opacity-15" />
+          <IconChevronRight className="ml-auto size-3.5 opacity-15" />
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align="end"
@@ -228,19 +235,19 @@ function NavIcon({
     <span
       className={cn(
         "grid size-4.5 place-items-center [&_svg]:size-full!",
-        className
+        className,
       )}
     >
       <OutlineIcon
         className={cn(
           "[grid-area:1/1] transition-opacity duration-100 ease-in-out",
-          active ? "opacity-0" : "opacity-100"
+          active ? "opacity-0" : "opacity-100",
         )}
       />
       <ActiveIcon
         className={cn(
           "[grid-area:1/1] transition-opacity duration-100 ease-in-out",
-          active ? "opacity-100" : "opacity-0"
+          active ? "opacity-100" : "opacity-0",
         )}
       />
     </span>
@@ -262,7 +269,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <ProjectProvider>
       <RangeProvider>
-        <ShellBody>{children}</ShellBody>
+        <HeaderActionsSlotProvider>
+          <LayoutReserveProvider>
+            <ShellBody>{children}</ShellBody>
+          </LayoutReserveProvider>
+        </HeaderActionsSlotProvider>
       </RangeProvider>
     </ProjectProvider>
   );
@@ -280,13 +291,6 @@ function ShellBody({ children }: { children: React.ReactNode }) {
   // for a real project, preventing the inset corner from flashing in and out.
   const foggyAvailable = isLoading || projects.length > 0;
   const foggyCarved = foggyAvailable && !foggyOpen;
-  // Dev-toolbar toggle: "chip" (colored chip w/ background + shadow) or
-  // "simple" (bare colored glyph). Always "chip" in production.
-  const navIconVariant = useNavIconVariant();
-  const navIconClass = (item: (typeof nav)[number]) =>
-    navIconVariant === "simple"
-      ? (item.simpleIconClassName ?? item.iconClassName)
-      : item.iconClassName;
 
   // Hover/focus intent on a sidebar link warms that page's tRPC queries (see
   // prefetch.ts) with the same project + range args the page itself will use.
@@ -315,23 +319,13 @@ function ShellBody({ children }: { children: React.ReactNode }) {
                     <SidebarMenuItem key={item.href}>
                       <SidebarMenuButton
                         isActive={active}
-                        render={
-                          <Link
-                            href={item.href}
-                            onPointerEnter={() =>
-                              prefetchRoute(item.href, prefetchCtx)
-                            }
-                            onFocus={() =>
-                              prefetchRoute(item.href, prefetchCtx)
-                            }
-                          />
-                        }
+                        render={<Link href={item.href} prefetch />}
                       >
                         <NavIcon
                           icon={item.icon}
                           activeIcon={item.activeIcon}
                           active={active}
-                          className={navIconClass(item)}
+                          className={item.iconClassName}
                         />
                         <span>{item.label}</span>
                       </SidebarMenuButton>
@@ -344,6 +338,7 @@ function ShellBody({ children }: { children: React.ReactNode }) {
         </SidebarContent>
 
         <SidebarFooter>
+          <SunsetCard />
           <QuotaCard />
           <SidebarMenu>
             {account.map((item) => {
@@ -352,21 +347,13 @@ function ShellBody({ children }: { children: React.ReactNode }) {
                 <SidebarMenuItem key={item.href}>
                   <SidebarMenuButton
                     isActive={active}
-                    render={
-                      <Link
-                        href={item.href}
-                        onPointerEnter={() =>
-                          prefetchRoute(item.href, prefetchCtx)
-                        }
-                        onFocus={() => prefetchRoute(item.href, prefetchCtx)}
-                      />
-                    }
+                    render={<Link href={item.href} prefetch />}
                   >
                     <NavIcon
                       icon={item.icon}
                       activeIcon={item.activeIcon}
                       active={active}
-                      className={navIconClass(item)}
+                      className={item.iconClassName}
                     />
                     <span>{item.label}</span>
                   </SidebarMenuButton>
@@ -379,16 +366,16 @@ function ShellBody({ children }: { children: React.ReactNode }) {
       </Sidebar>
 
       {/* This wrapper owns the inset's canvas margin so the dev bar can sit
-			    above it without disturbing the sidebar/Foggy horizontal flex layout.
-			    With no dev bar in production, the single inset fills it exactly as it
-			    did before. */}
+          above it without disturbing the sidebar/Foggy horizontal flex layout.
+          With no dev bar in production, the single inset fills it exactly as it
+          did before. */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 md:peer-data-[variant=inset]:m-2 md:peer-data-[variant=inset]:ml-0 md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ml-2">
         <DevBar />
 
         <SidebarInset
           className={cn(
             "min-h-0 overflow-hidden transition-shadow duration-200 md:rounded-lg squircle:md:rounded-3xl",
-            foggyCarved && "foggy-inset-closed"
+            foggyCarved && "foggy-inset-closed",
           )}
           // Square the bottom-right corner so the carved launcher's shelf sits flush
           // there; restore the round corner once the chat pushes it in. Inline so

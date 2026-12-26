@@ -23,7 +23,6 @@ import {
 } from "react";
 
 import { AgentIcon, agentColor } from "@/components/app/agent-icon";
-import { useTtftVariant } from "@/components/app/dev-toolbar";
 import {
   type EvalMeta,
   SpanScoreDots,
@@ -127,7 +126,7 @@ export function SpanIconChip({
           "flex size-4.5 shrink-0 items-center justify-center rounded-md corner-squircle dark:shadow-(--custom-shadow)",
           modelColor
             ? "shadow-(--chip-shadow)"
-            : "bg-muted shadow-[inset_0_0_0_1px_rgba(100,116,139,0.14),0_2px_6px_-2px_rgba(100,116,139,0.25)]"
+            : "bg-muted shadow-[inset_0_0_0_1px_rgba(100,116,139,0.14),0_2px_6px_-2px_rgba(100,116,139,0.25)]",
         )}
         style={
           modelColor
@@ -164,7 +163,7 @@ const GROUP_MIN_RUN = 3;
  */
 function groupRepeatedSiblings(
   rows: SpanRow[],
-  expanded: ReadonlySet<string>
+  expanded: ReadonlySet<string>,
 ): Row[] {
   const out: Row[] = [];
   let i = 0;
@@ -207,12 +206,41 @@ function groupRepeatedSiblings(
   return out;
 }
 
+export type TimelineReveal = "hold" | "play";
+
+/** How long the whole trace takes to grow in when `reveal` plays. */
+export const TIMELINE_REVEAL_SECONDS = 1.2;
+
+// The grow-in replays the trace: each bar starts at its span's offset and
+// takes its duration, both scaled so the whole trace fits the reveal window.
+// Bars grow at a constant rate, so it's a plain transition on scaleX with the
+// span's own timing; the tiny ones get a floor so they don't pop. Holding
+// keeps a bar at zero width until the reveal plays.
+function revealStyle(
+  reveal: TimelineReveal | undefined,
+  offsetFraction: number,
+  durationFraction: number,
+): CSSProperties | undefined {
+  if (!reveal) return undefined;
+  const seconds = Math.max(0.15, durationFraction * TIMELINE_REVEAL_SECONDS);
+  const delay = offsetFraction * TIMELINE_REVEAL_SECONDS;
+  return {
+    transformOrigin: "left",
+    transform: reveal === "play" ? "scaleX(1)" : "scaleX(0)",
+    transition:
+      reveal === "play" ? `transform ${seconds}s linear ${delay}s` : "none",
+  };
+}
+
 /**
  * The trace hero: a span waterfall on one shared time axis, topped by a time
- * ruler. A shared 3-column grid (`[11rem | track | 6.5rem]`) keeps the
+ * ruler. A shared 3-column grid (`[15rem | track | 6.5rem]`) keeps the
  * gridlines and bars in perfect column alignment; the same
- * `left-[11rem] right-[6.5rem]` insets position the absolute overlays over the
- * track. Selecting a bar drives the inspector the parent renders alongside.
+ * `left-60 right-26` insets position the absolute overlays over the track.
+ * In a narrow container (a phone, or a tight panel) the label and total
+ * columns shrink and the cost line under each duration hides, so the track
+ * keeps enough room for the bars to mean something. Selecting a bar drives
+ * the inspector the parent renders alongside.
  */
 export function TraceTimeline({
   spans,
@@ -224,6 +252,7 @@ export function TraceTimeline({
   expandedGroups: expandedGroupsProp,
   onToggleGroup,
   onNavChange,
+  reveal,
 }: {
   spans: TraceSpan[];
   selected: string | null;
@@ -242,6 +271,10 @@ export function TraceTimeline({
   /** Reports the keyboard-navigable rows whenever the visible rows change, so
    * the parent's ↑/↓ walk what's on screen instead of every span. */
   onNavChange?: (entries: TimelineNavEntry[]) => void;
+  /** Grow the bars in, in trace time (see revealStyle). "hold" keeps them at
+   * zero width; "play" runs the grow-in. Off by default; the landing figure
+   * sets it. */
+  reveal?: TimelineReveal;
 }) {
   const window = useMemo(() => computeWindow(spans), [spans]);
   const ordered = useMemo(() => orderSpans(spans), [spans]);
@@ -249,14 +282,12 @@ export function TraceTimeline({
 
   // Per-row collapse — view-local state; collapsing a row hides its subtree.
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  // Dev-only A/B of the pre-first-token bar rendering; fixed in production.
-  const ttftVariant = useTtftVariant();
   // Runs of identical siblings fold by default; this holds the ones the reader
   // has since opened back up. Controlled by the parent when both group props
   // are passed (so keyboard Enter can toggle), self-managed otherwise.
-  const [internalExpanded, setInternalExpanded] = useState<
-    ReadonlySet<string>
-  >(new Set());
+  const [internalExpanded, setInternalExpanded] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
   const expandedGroups = expandedGroupsProp ?? internalExpanded;
   // Hover time cursor — a vertical line + offset chip following the pointer
   // over the track. Driven imperatively (direct style writes on refs) so
@@ -279,7 +310,7 @@ export function TraceTimeline({
     cursor.style.display = "block";
     cursor.style.left = `${frac * 100}%`;
     label.textContent = `${formatSpanDuration(offsetMs)} · ${new Date(
-      window.start + offsetMs
+      window.start + offsetMs,
     ).toLocaleTimeString(undefined, {
       hour: "numeric",
       minute: "2-digit",
@@ -373,9 +404,7 @@ export function TraceTimeline({
         });
         continue;
       }
-      if (
-        openGroup?.spans.some((s) => s.spanId === row.span.spanId)
-      ) {
+      if (openGroup?.spans.some((s) => s.spanId === row.span.spanId)) {
         entries.push({
           spanId: row.span.spanId,
           groupKey: openGroup.key,
@@ -408,7 +437,7 @@ export function TraceTimeline({
   // Split scores into whole-trace (header strip) and per-span (row indicators).
   const traceScores = useMemo(
     () => scores.filter((s) => s.targetType !== "span"),
-    [scores]
+    [scores],
   );
   const spanScores = useMemo(() => {
     const m = new Map<string, TraceScore[]>();
@@ -424,12 +453,12 @@ export function TraceTimeline({
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: purely decorative hover cursor
     <div
-      className="relative flex flex-col"
+      className="@container relative flex flex-col"
       onMouseMove={moveCursor}
       onMouseLeave={hideCursor}
     >
       {/* Time ruler, aligned to the bar track. */}
-      <div className="grid grid-cols-[15rem_minmax(0,1fr)_6.5rem] items-center">
+      <div className="grid grid-cols-[9.5rem_minmax(0,1fr)_3.25rem] @lg:grid-cols-[15rem_minmax(0,1fr)_6.5rem] items-center">
         <div />
         <TimeRuler total={total} />
         <div />
@@ -439,7 +468,7 @@ export function TraceTimeline({
           elapsed-time chip up in the ruler row. Same insets as the gridlines. */}
       <div
         ref={trackOverlayRef}
-        className="pointer-events-none absolute inset-y-0 left-60 right-26 z-20"
+        className="pointer-events-none absolute inset-y-0 left-38 right-13 @lg:left-60 @lg:right-26 z-20"
       >
         <div
           ref={cursorRef}
@@ -455,8 +484,8 @@ export function TraceTimeline({
 
       <div className="relative">
         {/* Quarter-point time gridlines, behind the bars. */}
-        {/* left-60/right-26 mirror the grid template's 15rem/6.5rem columns. */}
-        <div className="pointer-events-none absolute inset-y-0 left-60 right-26 z-0">
+        {/* The insets mirror the grid template's label and total columns. */}
+        <div className="pointer-events-none absolute inset-y-0 left-38 right-13 @lg:left-60 @lg:right-26 z-0">
           {GRID_FRACTIONS.map((f) => (
             <div
               key={f}
@@ -474,17 +503,17 @@ export function TraceTimeline({
         <TooltipProvider delay={150}>
           <div className="relative z-10 flex flex-col gap-0.5">
             {/* Whole-trace root row — the entire trace as one bar; every
-						    real span indents beneath it. */}
+                real span indents beneath it. */}
             <button
               type="button"
               onClick={() =>
                 onSelect(selected === WHOLE_TRACE_ID ? null : WHOLE_TRACE_ID)
               }
               className={cn(
-                "grid w-full cursor-pointer grid-cols-[15rem_minmax(0,1fr)_6.5rem] min-h-10 items-center rounded-r-sm rounded-l-md py-0.5 text-left text-sm",
+                "grid w-full cursor-pointer grid-cols-[9.5rem_minmax(0,1fr)_3.25rem] @lg:grid-cols-[15rem_minmax(0,1fr)_6.5rem] min-h-10 items-center rounded-r-sm rounded-l-md py-0.5 text-left text-xs @lg:text-sm",
                 selected === WHOLE_TRACE_ID
                   ? "bg-accent dark:bg-accent/70"
-                  : "hover:bg-accent/80 dark:hover:bg-accent/50"
+                  : "hover:bg-accent/80 dark:hover:bg-accent/50",
               )}
             >
               {/* pl-1 + the empty chevron slot puts this chip one 12px indent
@@ -508,7 +537,10 @@ export function TraceTimeline({
                 </div>
               </div>
               <div className="relative h-5">
-                <div className="absolute inset-x-0 top-1/2 h-2 -translate-y-1/2 rounded-full">
+                <div
+                  className="absolute inset-x-0 top-1/2 h-2 -translate-y-1/2 rounded-full"
+                  style={revealStyle(reveal, 0, 1)}
+                >
                   <div className="h-full w-full rounded-xs bg-primary/50" />
                 </div>
               </div>
@@ -517,7 +549,7 @@ export function TraceTimeline({
                   {formatDuration(total)}
                 </span>
                 {(traceTotals.cost != null || traceTotals.tokens > 0) && (
-                  <span className="whitespace-nowrap text-[10px] text-muted-foreground tabular-nums">
+                  <span className="hidden whitespace-nowrap text-[10px] text-muted-foreground tabular-nums @lg:inline">
                     {traceTotals.cost != null && formatCost(traceTotals.cost)}
                     {traceTotals.cost != null &&
                       traceTotals.tokens > 0 &&
@@ -539,9 +571,8 @@ export function TraceTimeline({
                     onToggle={() => expandGroup(row.key)}
                     // A folded run answers for its head span, so keyboard
                     // selection landing there highlights the group row.
-                    selected={
-                      !row.expanded && selected === row.spans[0].spanId
-                    }
+                    selected={!row.expanded && selected === row.spans[0].spanId}
+                    reveal={reveal}
                   />
                 );
               }
@@ -554,16 +585,21 @@ export function TraceTimeline({
               // can't spill the bar past the track's right edge.
               const width = Math.min(
                 Math.max((span.durationMs / total) * 100, 1.5),
-                Math.max(100 - offset, 0)
+                Math.max(100 - offset, 0),
               );
               const isError = span.status === "error";
               // Aborted: a clean cancellation (AI SDK onAbort), amber — distinct
               // from an error, not counted toward error rate.
               const isAborted = span.status === "aborted";
               const isAgent = span.spanType === "agent";
-              // Agent spans take their reproducible per-name color, matching the
-              // agent icon elsewhere, instead of the flat type palette.
-              const accent = isAgent ? agentColor(span.name) : null;
+              // Agent spans take their reproducible per-name color and model
+              // calls their vendor's brand color, matching the icon chip on the
+              // row, instead of the flat type palette.
+              const accent = isAgent
+                ? agentColor(span.name)
+                : span.spanType === "llm"
+                  ? modelBrandColor(span.provider, span.modelId)
+                  : null;
               // Waiting-for-first-token stretch: the bar up to TTFT renders
               // hatched, the solid fill starts where tokens start flowing.
               const ttftPct =
@@ -592,7 +628,7 @@ export function TraceTimeline({
                 thinkingMs != null
                   ? Math.min(
                       (thinkingMs / span.durationMs) * 100,
-                      100 - thinkingLeftPct
+                      100 - thinkingLeftPct,
                     )
                   : 0;
               // Model-call phase: the pure provider call leads the step; the
@@ -615,13 +651,13 @@ export function TraceTimeline({
                   ? Math.max(0, span.durationMs - modelCallMs)
                   : 0;
               const rowScores = spanScores.get(span.spanId);
-              // Bar fill: error → rose, aborted → amber, agent → its accent
-              // (inline), else palette.
+              // Bar fill: error → rose, aborted → amber, agent or known model →
+              // its accent (inline), else palette.
               const barClass = isError
                 ? "bg-rose-500"
                 : isAborted
                   ? "bg-amber-500"
-                  : isAgent
+                  : accent
                     ? undefined
                     : spanTypeBar(span.spanType);
               const barStyle =
@@ -636,17 +672,16 @@ export function TraceTimeline({
                   key={span.spanId}
                   type="button"
                   onClick={() => onSelect(span.spanId)}
-
                   className={cn(
-                    "grid cursor-pointer grid-cols-[15rem_minmax(0,1fr)_6.5rem] min-h-10 items-center rounded-md py-1 text-left text-sm",
+                    "grid cursor-pointer grid-cols-[9.5rem_minmax(0,1fr)_3.25rem] @lg:grid-cols-[15rem_minmax(0,1fr)_6.5rem] min-h-10 items-center rounded-md py-1 text-left text-xs @lg:text-sm",
                     span.spanId === selected
                       ? "bg-accent dark:bg-accent/70"
-                      : "hover:bg-accent/80 dark:hover:bg-accent/50"
+                      : "hover:bg-accent/80 dark:hover:bg-accent/50",
                   )}
                 >
                   <div
-                    className="flex min-w-0 items-center gap-2 pr-3"
-                    style={{ paddingLeft: (depth + 1) * 12 + 4 }}
+                    className={cn("flex min-w-0 items-center gap-2 pr-3", INDENT)}
+                    style={{ "--depth": depth } as CSSProperties}
                   >
                     {/* Collapse chevron — a styled span (not a nested button,
                         which would be invalid inside the row button). Rows
@@ -674,13 +709,13 @@ export function TraceTimeline({
                         "flex size-3.5 shrink-0 items-center justify-center",
                         hasChildren
                           ? "cursor-pointer text-muted-foreground/50 hover:text-foreground"
-                          : "pointer-events-none opacity-0"
+                          : "pointer-events-none opacity-0",
                       )}
                     >
                       <IconChevronRight
                         className={cn(
                           "size-3 transition-transform",
-                          hasChildren && !isCollapsed && "rotate-90"
+                          hasChildren && !isCollapsed && "rotate-90",
                         )}
                       />
                     </span>
@@ -728,29 +763,30 @@ export function TraceTimeline({
                         render={
                           <div
                             className="absolute top-1/2 h-2 -translate-y-1/2 rounded-xs"
-                            style={{ left: `${offset}%`, width: `${width}%` }}
+                            style={{
+                              left: `${offset}%`,
+                              width: `${width}%`,
+                              ...revealStyle(
+                                reveal,
+                                offsetMs / total,
+                                span.durationMs / total,
+                              ),
+                            }}
                           >
-                            {/* Base track. Up to TTFT the bar renders as the
-                                "waiting" treatment (dev-toolbar selectable) —
-                                and the solid fill starts from there. */}
+                            {/* Base track. Up to TTFT the bar renders as a
+                                faded "waiting" stretch, and the solid fill
+                                starts from there. */}
                             {ttftPct != null && ttftPct > 0 ? (
                               <>
                                 <TtftWait
-                                  variant={ttftVariant}
                                   widthPct={ttftPct}
                                   barClass={barClass}
-                                  borderClass={
-                                    isError
-                                      ? "border-rose-500"
-                                      : isAborted
-                                        ? "border-amber-500"
-                                        : "border-violet-500"
-                                  }
+                                  barStyle={barStyle}
                                 />
                                 <div
                                   className={cn(
                                     "absolute inset-y-0 right-0 rounded-r-xs",
-                                    barClass
+                                    barClass,
                                   )}
                                   style={{
                                     ...barStyle,
@@ -762,15 +798,15 @@ export function TraceTimeline({
                               <div
                                 className={cn(
                                   "h-full w-full rounded-xs",
-                                  barClass
+                                  barClass,
                                 )}
                                 style={barStyle}
                               />
                             )}
                             {/* Model-call phase — sky tint over the pure
-	                              provider call; the tail is tool execution.
-	                              Starts at TTFT so the hatched wait stays
-	                              legible underneath. */}
+                                provider call; the tail is tool execution.
+                                Starts at TTFT so the hatched wait stays
+                                legible underneath. */}
                             {modelCallMs != null &&
                               modelCallWidthPct > (ttftPct ?? 0) && (
                                 <div
@@ -782,7 +818,7 @@ export function TraceTimeline({
                                 />
                               )}
                             {/* Thinking phase — violet stretch over the
-	                              reasoning window within the step. */}
+                                reasoning window within the step. */}
                             {thinkingMs != null && thinkingWidthPct > 0 && (
                               <div
                                 className="absolute inset-y-0 rounded-xs bg-violet-500/80"
@@ -836,7 +872,7 @@ export function TraceTimeline({
                       {formatSpanDuration(span.durationMs)}
                     </span>
                     {(span.totalCost != null || span.totalTokens > 0) && (
-                      <span className="whitespace-nowrap text-[10px] text-muted-foreground tabular-nums">
+                      <span className="hidden whitespace-nowrap text-[10px] text-muted-foreground tabular-nums @lg:inline">
                         {span.totalCost != null && formatCost(span.totalCost)}
                         {span.totalCost != null &&
                           span.totalTokens > 0 &&
@@ -867,12 +903,14 @@ function GroupedRow({
   total,
   onToggle,
   selected,
+  reveal,
 }: {
   row: GroupRow;
   window: { start: number; span: number };
   total: number;
   onToggle: () => void;
   selected?: boolean;
+  reveal?: TimelineReveal;
 }) {
   const { spans, depth, expanded } = row;
   const starts = spans.map((s) => toMs(s.startTime) - window.start);
@@ -881,7 +919,7 @@ function GroupedRow({
   const offset = (first / total) * 100;
   const width = Math.min(
     Math.max(((last - first) / total) * 100, 1.5),
-    Math.max(100 - offset, 0)
+    Math.max(100 - offset, 0),
   );
   // Wall-clock envelope (first start → last end), not the summed durations:
   // the calls often run in parallel, a sum can exceed the trace itself, and
@@ -900,23 +938,23 @@ function GroupedRow({
       onClick={onToggle}
       title={expanded ? "Fold repeated calls" : "Show each call"}
       className={cn(
-        "grid cursor-pointer grid-cols-[15rem_minmax(0,1fr)_6.5rem] min-h-10 items-center rounded-md py-1 text-left text-sm",
+        "grid cursor-pointer grid-cols-[9.5rem_minmax(0,1fr)_3.25rem] @lg:grid-cols-[15rem_minmax(0,1fr)_6.5rem] min-h-10 items-center rounded-md py-1 text-left text-xs @lg:text-sm",
         selected
           ? "bg-accent dark:bg-accent/70"
-          : "hover:bg-accent/80 dark:hover:bg-accent/50"
+          : "hover:bg-accent/80 dark:hover:bg-accent/50",
       )}
     >
       <div
-        className="flex min-w-0 items-center gap-2 pr-3"
         // Same indent formula as SpanRow, so the expanded calls (same depth)
         // line up chip-to-chip with this row.
-        style={{ paddingLeft: (depth + 1) * 12 + 4 }}
+        className={cn("flex min-w-0 items-center gap-2 pr-3", INDENT)}
+        style={{ "--depth": depth } as CSSProperties}
       >
         <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground/50">
           <IconChevronRight
             className={cn(
               "size-3 transition-transform",
-              expanded && "rotate-90"
+              expanded && "rotate-90",
             )}
           />
         </span>
@@ -931,7 +969,11 @@ function GroupedRow({
       <div className="relative h-5">
         <div
           className="absolute top-1/2 h-2 -translate-y-1/2 rounded-xs bg-muted-foreground/25"
-          style={{ left: `${offset}%`, width: `${width}%` }}
+          style={{
+            left: `${offset}%`,
+            width: `${width}%`,
+            ...revealStyle(reveal, first / total, durationMs / total),
+          }}
         >
           {/* One tick per call, positioned within the run's span. */}
           {spans.map((s, i) => (
@@ -950,7 +992,7 @@ function GroupedRow({
           {formatSpanDuration(durationMs)}
         </span>
         {(cost != null || tokens > 0) && (
-          <span className="whitespace-nowrap text-[10px] text-muted-foreground tabular-nums">
+          <span className="hidden whitespace-nowrap text-[10px] text-muted-foreground tabular-nums @lg:inline">
             {cost != null && formatCost(cost)}
             {cost != null && tokens > 0 && " · "}
             {tokens > 0 && formatTokens(tokens)}
@@ -965,88 +1007,35 @@ function GroupedRow({
 // ruler's tick positions so the gridlines and time labels all align.
 const GRID_FRACTIONS = [0, 0.25, 0.5, 0.75, 1] as const;
 
-// Diagonal-stripe mask for the "stripes" TTFT variant: the bar's own color
-// shows in the stripes, the row background in the gaps.
-const TTFT_HATCH_MASK =
-  "repeating-linear-gradient(45deg, black 0 2.5px, transparent 2.5px 5px)";
+/** A row's left padding by nesting depth (`--depth` set inline): one 12px step
+ * per level from a 16px base, and tighter 8px steps in a narrow container
+ * where the label column has less to give. */
+const INDENT =
+  "pl-[calc(var(--depth)*8px+12px)] @lg:pl-[calc(var(--depth)*12px+16px)]";
 
 /**
- * The pre-first-token stretch of an LLM bar, rendered per the dev-toolbar's
- * TTFT variant (production always gets the default). `barClass` is the solid
- * fill's bg-*, `borderClass` its matching border-* hue.
+ * The pre-first-token stretch of an LLM bar: the bar's own color at reduced
+ * opacity, so the wait reads as part of the span while the solid fill starts
+ * at first token. `barClass` is the fill's bg-*.
  */
 function TtftWait({
-  variant,
   widthPct,
   barClass,
-  borderClass,
+  barStyle,
 }: {
-  variant: ReturnType<typeof useTtftVariant>;
   widthPct: number;
   barClass: string | undefined;
-  borderClass: string;
+  barStyle?: CSSProperties;
 }) {
-  const width = { width: `${widthPct}%` };
-  switch (variant) {
-    case "stripes":
-      return (
-        <div
-          className={cn("absolute inset-y-0 left-0 rounded-l-xs", barClass)}
-          style={{
-            ...width,
-            maskImage: TTFT_HATCH_MASK,
-            WebkitMaskImage: TTFT_HATCH_MASK,
-          }}
-        />
-      );
-    case "faded":
-      return (
-        <div
-          className={cn(
-            "absolute inset-y-0 left-0 rounded-l-xs opacity-30",
-            barClass
-          )}
-          style={width}
-        />
-      );
-    case "thin":
-      return (
-        <div
-          className={cn(
-            "absolute top-1/2 left-0 h-1 -translate-y-1/2 rounded-l-xs",
-            barClass
-          )}
-          style={width}
-        />
-      );
-    case "gap":
-      return (
-        <div
-          className="absolute inset-y-0 left-0 rounded-l-xs bg-muted-foreground/20"
-          style={width}
-        />
-      );
-    case "dots":
-      return (
-        <div
-          className={cn(
-            "absolute top-1/2 left-0 -translate-y-1/2 border-t-2 border-dotted",
-            borderClass
-          )}
-          style={width}
-        />
-      );
-    default:
-      return (
-        <div
-          className={cn(
-            "absolute inset-y-0 left-0 rounded-l-xs border border-r-0 border-dashed",
-            borderClass
-          )}
-          style={width}
-        />
-      );
-  }
+  return (
+    <div
+      className={cn(
+        "absolute inset-y-0 left-0 rounded-l-xs opacity-30",
+        barClass
+      )}
+      style={{ ...barStyle, width: `${widthPct}%` }}
+    />
+  );
 }
 
 /**
@@ -1062,7 +1051,10 @@ function TimeRuler({ total }: { total: number }) {
           key={frac}
           className={cn(
             "absolute top-0 text-[10px] text-muted-foreground/50 tabular-nums",
-            frac === 1 && "-translate-x-full"
+            frac === 1 && "-translate-x-full",
+            // The inner labels collide on a short track, so only the two
+            // ends show there.
+            frac !== 0 && frac !== 1 && "hidden @lg:inline",
           )}
           style={{ left: `${frac * 100}%` }}
         >

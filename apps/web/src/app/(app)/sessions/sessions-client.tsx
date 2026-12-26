@@ -23,6 +23,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { AgentIcon } from "@/components/app/agent-icon";
+import { ModelLogo, formatModelName } from "@/components/model-logo";
 import { CustomerAvatar } from "@/components/app/customer-avatar";
 import {
   ClearFiltersButton,
@@ -55,6 +56,7 @@ import { useRange } from "@/components/app/range-context";
 import { RangeControl } from "@/components/app/range-picker";
 import { RelativeTime } from "@/components/app/relative-time";
 import { formatCostFixed, formatCount, formatTokens } from "@/lib/format";
+import { rowNav } from "@/lib/row-nav";
 import { trpc } from "@/utils/trpc";
 import { SessionsHeader } from "./header";
 
@@ -222,7 +224,13 @@ export function SessionsClient() {
       <div
         className={cn("flex flex-col gap-4 mt-1", entrance && "page-fade-in")}
       >
-        <Toolbar>
+        <Toolbar
+          trailing={
+            <>
+              <RangeControl value={range} onChange={setRange} />
+            </>
+          }
+        >
           <SearchInput
             value={search}
             onChange={setSearch}
@@ -256,9 +264,6 @@ export function SessionsClient() {
               patchParams({ q: "", agent: "", customer: "", errors: "" });
             }}
           />
-          <div className="ml-auto">
-            <RangeControl value={range} onChange={setRange} />
-          </div>
         </Toolbar>
 
         {!sessions.isLoading && rows.length === 0 && page === 0 ? (
@@ -292,7 +297,7 @@ export function SessionsClient() {
                       sort={sort}
                       onSort={toggle}
                       align="right"
-                      className="w-36"
+                      className="w-30"
                     >
                       Turns
                     </SortableHead>
@@ -301,7 +306,7 @@ export function SessionsClient() {
                       sort={sort}
                       onSort={toggle}
                       align="right"
-                      className="w-36"
+                      className="w-32"
                     >
                       Tokens
                     </SortableHead>
@@ -310,7 +315,7 @@ export function SessionsClient() {
                       sort={sort}
                       onSort={toggle}
                       align="right"
-                      className="w-40"
+                      className="w-36"
                     >
                       Cost
                     </SortableHead>
@@ -328,26 +333,28 @@ export function SessionsClient() {
                 <TableBody>
                   {sessions.isLoading ? (
                     showSkeleton ? (
-                      <TableRowsSkeleton cols={SKELETON_COLS} />
+                      <TableRowsSkeleton
+                        cols={SKELETON_COLS}
+                        rowHeight="h-16"
+                      />
                     ) : null
                   ) : (
                     rows.map((s) => (
                       <TableRow
                         key={s.sessionId}
                         interactive
-                        onClick={() =>
-                          router.push(
-                            `/sessions/${encodeURIComponent(s.sessionId)}`
-                          )
-                        }
+                        {...rowNav(
+                          router,
+                          `/sessions/${encodeURIComponent(s.sessionId)}`
+                        )}
                       >
-                        <TableCell>
+                        <TableCell className="h-16">
                           <div className="flex flex-col gap-1">
                             <div className="flex items-center gap-2">
                               {/* Content-first title: the session's opening
                                   user message, falling back to the raw id —
                                   same treatment as the traces list. */}
-                              <span className="truncate font-medium text-[13px]">
+                              <span className="truncate font-normal text-[14px]">
                                 {s.userMessage ?? s.sessionId}
                               </span>
                               {/* Compact error count — colored text, no pill. */}
@@ -362,6 +369,27 @@ export function SessionsClient() {
                               )}
                             </div>
                             <div className="mt-0.5 flex items-center gap-3 text-xs text-muted-foreground">
+                              {/* Same model line as the traces list; static
+                                  here since sessions have no model filter. */}
+                              {s.models.length > 0 && (
+                                <span
+                                  title={s.models
+                                    .map(formatModelName)
+                                    .join(", ")}
+                                  className="inline-flex min-w-0 shrink items-center gap-1"
+                                >
+                                  <ModelLogo
+                                    modelId={s.models[0]}
+                                    className="size-2.75 shrink-0"
+                                  />
+                                  <span className="truncate">
+                                    {formatModelName(s.models[0])}
+                                    {s.models.length > 1
+                                      ? ` +${s.models.length - 1}`
+                                      : ""}
+                                  </span>
+                                </span>
+                              )}
                               {s.agentName && (
                                 <Link
                                   href={`/agents/${encodeURIComponent(s.agentName)}`}

@@ -20,9 +20,11 @@ import { cn } from "@foglamp/ui/lib/utils";
 import {
 	IconAlertTriangle,
 	IconCpu,
+	IconFileHorizontal,
+	IconFileHorizontalFilled,
+	IconFilter2,
 	IconGhost,
 	IconMessage2Filled,
-	IconPlus,
 	IconSitemap,
 	IconSitemapFilled,
 	IconTag,
@@ -55,7 +57,25 @@ import {
 
 import { DemoListHeader, DemoRange } from "../demo-chrome";
 import { useDemo } from "../demo-context";
-import { AGENTS, TRACE_ROWS, type TraceRow, quintiles } from "../mock-data";
+import {
+	AGENTS,
+	PROMPT_VERSIONS,
+	TRACE_ROWS,
+	type TraceRow,
+	promptVersionOf,
+	quintiles,
+} from "../mock-data";
+import { Piece, PieceRow, useEntering } from "../piece";
+
+// While the entrance runs, the table and its scroll container keep 3D and
+// do not clip so each row's lift reads, and the row lines move onto the
+// cells: under collapsed borders the table paints them, so they would show
+// before their row has landed. A transparent cell border keeps the row
+// heights the same as at rest; the visible line is an inset shadow.
+const ENTRANCE_TABLE =
+	"transform-3d [&_[data-slot=table-container]]:overflow-visible [&_[data-slot=table-container]]:transform-3d [&_table]:transform-3d [&_thead]:transform-3d [&_tbody]:transform-3d " +
+	"[&_table]:border-separate [&_table]:border-spacing-0 [&_th]:border-b [&_td]:border-b [&_th]:border-transparent [&_td]:border-transparent " +
+	"[&_th]:shadow-[inset_0_-1px_0_0] [&_td]:shadow-[inset_0_-1px_0_0] [&_th]:shadow-border/50 [&_td]:shadow-border/50 dark:[&_th]:shadow-border/40 dark:[&_td]:shadow-border/40 [&_tbody_tr:last-child_td]:shadow-none";
 
 // Quintiles drive the heat shade on the Duration and Cost cells.
 const COST_QUANTILES = quintiles(TRACE_ROWS.map((t) => t.costValue));
@@ -88,7 +108,14 @@ const META_VALUES: Record<(typeof META_KEYS)[number], string[]> = {
 const metaValueFor = (key: (typeof META_KEYS)[number], i: number) =>
 	META_VALUES[key][i % META_VALUES[key].length]!;
 
-type SecondaryFilter = "workflow" | "customer" | "meta";
+// Prompt version option identity — lime, like the agent page's versions card.
+const PromptVersionIcon = (p: { className?: string }) => (
+	<IconFileHorizontalFilled
+		className={cn(p.className, "text-lime-400 dark:text-lime-600")}
+	/>
+);
+
+type SecondaryFilter = "workflow" | "customer" | "meta" | "prompt";
 
 /** The "+ Filter" menu that summons the collapsed secondary filters — the real
  * page's AddFilterMenu, minus the URL plumbing. */
@@ -96,11 +123,13 @@ function AddFilterMenu({
 	showWorkflow,
 	showCustomer,
 	showMeta,
+	showPrompt,
 	onAdd,
 }: {
 	showWorkflow: boolean;
 	showCustomer: boolean;
 	showMeta: boolean;
+	showPrompt: boolean;
 	onAdd: (k: SecondaryFilter) => void;
 }) {
 	const group = useFilterGroupItem();
@@ -123,13 +152,15 @@ function AddFilterMenu({
 				render={
 					<Button
 						variant="outline"
-						className="font-normal transition-[color,box-shadow] active:scale-100 text-muted-foreground/50 hover:text-muted-foreground/50 aria-expanded:text-muted-foreground/50"
+						size="icon"
+						className="font-normal transition-[color,box-shadow] bg-card active:scale-100 text-muted-foreground/50 hover:text-muted-foreground/50 aria-expanded:text-muted-foreground/50"
 						onMouseEnter={group.onTriggerMouseEnter}
 					/>
 				}
 			>
-				<IconPlus className="text-[#B8B8B8] dark:text-[#5B5B5B]" />
-				Filter
+				{/* Raw hex like the FilterSelect trigger icons — opacity on icons
+				    reads muddier than on text. */}
+				<IconFilter2 className="text-[#B8B8B8] dark:text-[#5B5B5B]" />
 			</DropdownMenuTrigger>
 			<DropdownMenuContent className="w-auto min-w-36" align="start" sideOffset={8}>
 				{!showWorkflow && (
@@ -162,6 +193,16 @@ function AddFilterMenu({
 						Metadata
 					</DropdownMenuItem>
 				)}
+				{!showPrompt && (
+					<DropdownMenuItem
+						onClick={() => {
+							pendingAdd.current = "prompt";
+						}}
+					>
+						<IconFileHorizontal />
+						Prompt version
+					</DropdownMenuItem>
+				)}
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);
@@ -178,6 +219,9 @@ export function TracesTab() {
 	const [customerFilter, setCustomerFilter] = useState("");
 	const [metaKeyFilter, setMetaKeyFilter] = useState("");
 	const [metaValueFilter, setMetaValueFilter] = useState("");
+	// Prompt version (an id from PROMPT_VERSIONS) — versions belong to one
+	// agent, so this filter and the agent filter are kept in agreement.
+	const [promptFilter, setPromptFilter] = useState("");
 	const [errorsOnly, setErrorsOnly] = useState(false);
 	const [pageSize, setPageSize] = useState(25);
 	const { sort, toggle } = useTableSort<TraceSortKey>();
@@ -195,13 +239,16 @@ export function TracesTab() {
 	const showWorkflow = added.has("workflow") || !!workflowFilter;
 	const showCustomer = added.has("customer") || !!customerFilter;
 	const showMeta = added.has("meta") || !!metaKeyFilter;
-	const canAddFilter = !showWorkflow || !showCustomer || !showMeta;
+	const showPrompt = added.has("prompt") || !!promptFilter;
+	const canAddFilter =
+		!showWorkflow || !showCustomer || !showMeta || !showPrompt;
 	const hasFilters = !!(
 		agentFilter ||
 		modelFilter ||
 		workflowFilter ||
 		customerFilter ||
 		metaKeyFilter ||
+		promptFilter ||
 		errorsOnly
 	);
 
@@ -215,6 +262,8 @@ export function TracesTab() {
 			(!modelFilter || t.model === modelFilter) &&
 			(!workflowFilter || t.workflowName === workflowFilter) &&
 			(!customerFilter || t.customer === customerFilter) &&
+			(!promptFilter ||
+				promptVersionOf(t.agentName, t.traceId)?.id === promptFilter) &&
 			(!metaKey ||
 				!metaValueFilter ||
 				metaValueFor(metaKey, TRACE_ROWS.indexOf(t)) === metaValueFilter) &&
@@ -235,6 +284,21 @@ export function TracesTab() {
 			<AgentIcon name={a.name} className={p.className} />
 		),
 	}));
+	// Prompt versions for the filter: the picked agent's, or every agent's
+	// (labelled with the agent) when none is picked. Newest first.
+	const promptOptions = PROMPT_VERSIONS.filter(
+		(v) => !agentFilter || v.agentName === agentFilter,
+	)
+		.slice()
+		.reverse()
+		.map((v) => ({
+			value: v.id,
+			label: `${agentFilter ? "" : `${v.agentName} · `}v${v.number}`,
+			hint: v.current ? "current" : undefined,
+			icon: PromptVersionIcon,
+		}));
+	const promptAgentOf = (versionId: string) =>
+		PROMPT_VERSIONS.find((v) => v.id === versionId)?.agentName ?? "";
 	const modelOptions = MODELS.map((m) => ({
 		value: m,
 		label: formatModelName(m),
@@ -265,86 +329,137 @@ export function TracesTab() {
 		icon: MetaValueIcon,
 	}));
 
+	// While the entrance runs, every box between the content and its pieces
+	// keeps 3D and does not clip, so each piece's lift reads (see piece.tsx).
+	const entering = useEntering();
+	const deep = entering && "transform-3d";
+
 	return (
 		<>
-			<DemoListHeader href="/traces" title="Traces" />
-			<div className="flex flex-col gap-4 mt-1">
-				<Toolbar>
-					<FilterSelect
-						value={agentFilter}
-						onChange={setAgentFilter}
-						allLabel="Any agent"
-						icon={IconGhost}
-						options={agentOptions}
-					/>
-					<FilterSelect
-						value={modelFilter}
-						onChange={setModelFilter}
-						allLabel="Any model"
-						icon={IconCpu}
-						options={modelOptions}
-					/>
-					{showWorkflow && (
+			{/* Header, each filter, rows, and footer are pieces of the hero
+			    entrance (see piece.tsx); outside it they are plain elements. The
+			    clear button is not: it has its own entrance, and while hidden it
+			    renders nothing, so a wrapper would leave a stray gap. */}
+			<Piece>
+				<DemoListHeader href="/traces" title="Traces" />
+			</Piece>
+			<div className={cn("flex flex-col gap-4 mt-1", deep)}>
+				<Toolbar className={cn(deep)}>
+					<Piece>
 						<FilterSelect
-							value={workflowFilter}
+							value={agentFilter}
 							onChange={(v) => {
-								setWorkflowFilter(v);
-								if (!v) removeFilter("workflow");
+								setAgentFilter(v);
+								// Versions belong to one agent; a summoned prompt select
+								// doesn't carry over to the next.
+								setPromptFilter("");
+								removeFilter("prompt");
 							}}
-							allLabel="Any workflow"
-							icon={IconSitemap}
-							options={workflowOptions}
+							allLabel="Any agent"
+							icon={IconGhost}
+							options={agentOptions}
 						/>
+					</Piece>
+					<Piece>
+						<FilterSelect
+							value={modelFilter}
+							onChange={setModelFilter}
+							allLabel="Any model"
+							icon={IconCpu}
+							options={modelOptions}
+						/>
+					</Piece>
+					<Piece>
+						<ToggleChip
+							active={errorsOnly}
+							onClick={() => setErrorsOnly((v) => !v)}
+						>
+							<IconAlertTriangle className="size-3.5" />
+							Errors only
+						</ToggleChip>
+					</Piece>
+					{showWorkflow && (
+						<Piece>
+							<FilterSelect
+								value={workflowFilter}
+								onChange={(v) => {
+									setWorkflowFilter(v);
+									if (!v) removeFilter("workflow");
+								}}
+								allLabel="Any workflow"
+								icon={IconSitemap}
+								options={workflowOptions}
+							/>
+						</Piece>
 					)}
 					{showCustomer && (
-						<FilterSelect
-							value={customerFilter}
-							onChange={(v) => {
-								setCustomerFilter(v);
-								if (!v) removeFilter("customer");
-							}}
-							allLabel="Any customer"
-							icon={IconUser}
-							options={customerOptions}
-						/>
+						<Piece>
+							<FilterSelect
+								value={customerFilter}
+								onChange={(v) => {
+									setCustomerFilter(v);
+									if (!v) removeFilter("customer");
+								}}
+								allLabel="Any customer"
+								icon={IconUser}
+								options={customerOptions}
+							/>
+						</Piece>
 					)}
 					{showMeta && (
-						<FilterSelect
-							value={metaKeyFilter}
-							onChange={(v) => {
-								setMetaKeyFilter(v);
-								setMetaValueFilter("");
-								if (!v) removeFilter("meta");
-							}}
-							allLabel="Any metadata"
-							icon={IconTag}
-							options={metaKeyOptions}
-						/>
+						<Piece>
+							<FilterSelect
+								value={metaKeyFilter}
+								onChange={(v) => {
+									setMetaKeyFilter(v);
+									setMetaValueFilter("");
+									if (!v) removeFilter("meta");
+								}}
+								allLabel="Any metadata"
+								icon={IconTag}
+								options={metaKeyOptions}
+							/>
+						</Piece>
 					)}
 					{showMeta && metaKey && (
-						<FilterSelect
-							value={metaValueFilter}
-							onChange={setMetaValueFilter}
-							allLabel={`Any ${metaKey}`}
-							icon={IconTag}
-							options={metaValueOptions}
-						/>
+						<Piece>
+							<FilterSelect
+								value={metaValueFilter}
+								onChange={setMetaValueFilter}
+								allLabel={`Any ${metaKey}`}
+								icon={IconTag}
+								options={metaValueOptions}
+							/>
+						</Piece>
+					)}
+					{showPrompt && (
+						<Piece>
+							<FilterSelect
+								value={promptFilter}
+								onChange={(v) => {
+									// A version belongs to one agent: picking it without an
+									// agent filter narrows to that agent as well.
+									setPromptFilter(v);
+									if (v && !agentFilter) setAgentFilter(promptAgentOf(v));
+									if (!v) removeFilter("prompt");
+								}}
+								allLabel="Any prompt version"
+								icon={IconFileHorizontal}
+								options={promptOptions}
+							/>
+						</Piece>
 					)}
 					{canAddFilter && (
-						<AddFilterMenu
-							showWorkflow={showWorkflow}
-							showCustomer={showCustomer}
-							showMeta={showMeta}
-							onAdd={addFilter}
-						/>
+						<Piece>
+							<AddFilterMenu
+								showWorkflow={showWorkflow}
+								showCustomer={showCustomer}
+								showMeta={showMeta}
+								showPrompt={showPrompt}
+								onAdd={addFilter}
+							/>
+						</Piece>
 					)}
-					<ToggleChip
-						active={errorsOnly}
-						onClick={() => setErrorsOnly((v) => !v)}
-					>
-						<IconAlertTriangle className="size-3.5" />
-						Errors only
-					</ToggleChip>
 					<ClearFiltersButton
 						show={hasFilters}
 						onClick={() => {
@@ -354,22 +469,28 @@ export function TracesTab() {
 							setCustomerFilter("");
 							setMetaKeyFilter("");
 							setMetaValueFilter("");
+							setPromptFilter("");
 							setErrorsOnly(false);
 							setAdded(new Set());
 						}}
 					/>
-					<div className="ml-auto">
+					<div className={cn("ml-auto", deep)}>
 						<DemoRange />
 					</div>
 				</Toolbar>
 
 				{/* Single column with no gap so the pagination footer's top border
 				    sits flush against the table's last row. */}
-				<div className="flex flex-col -mt-2">
+				<div
+					className={cn(
+						"flex flex-col -mt-2",
+						entering && ENTRANCE_TABLE
+					)}
+				>
 					<TooltipProvider delay={150}>
 						<Table className="table-fixed min-w-5xl">
 							<TableHeader>
-								<TableRow>
+								<PieceRow>
 									<TableHead>Trace</TableHead>
 									{metaKey && (
 										<TableHead className="w-40">
@@ -384,7 +505,7 @@ export function TracesTab() {
 										sort={sort}
 										onSort={toggle}
 										align="right"
-										className="w-20"
+										className="w-25"
 									>
 										Spans
 									</SortableHead>
@@ -393,7 +514,7 @@ export function TracesTab() {
 										sort={sort}
 										onSort={toggle}
 										align="right"
-										className="w-24"
+										className="w-27"
 									>
 										Tokens
 									</SortableHead>
@@ -402,7 +523,7 @@ export function TracesTab() {
 										sort={sort}
 										onSort={toggle}
 										align="right"
-										className="w-26"
+										className="w-29"
 									>
 										Duration
 									</SortableHead>
@@ -411,7 +532,7 @@ export function TracesTab() {
 										sort={sort}
 										onSort={toggle}
 										align="right"
-										className="w-28"
+										className="w-34"
 									>
 										Cost
 									</SortableHead>
@@ -420,26 +541,26 @@ export function TracesTab() {
 										sort={sort}
 										onSort={toggle}
 										align="right"
-										className="w-28 pr-6"
+										className="w-32 pr-6"
 									>
 										When
 									</SortableHead>
-								</TableRow>
+								</PieceRow>
 							</TableHeader>
 							<TableBody>
 								{rows.map((t) => (
-									<TableRow
+									<PieceRow
 										key={t.traceId}
 										interactive
 										onClick={() => openDetail({ type: "trace", id: t.traceId })}
 									>
-										<TableCell>
+										<TableCell className="h-16">
 											<div className="min-w-0 flex justify-between items-center">
 												{/* min-w-0 so the meta line truncates instead of
 												    overflowing into the next column. */}
 												<div className="min-w-0 flex flex-col gap-1">
 													<div className="flex items-center gap-2">
-														<span className="truncate font-medium text-[13px]">
+														<span className="truncate text-[14px]">
 															{t.title}
 														</span>
 														{t.errors ? (
@@ -560,7 +681,7 @@ export function TracesTab() {
 												</button>
 											</TableCell>
 										)}
-										<TableCell className="text-right tabular-nums">
+										<TableCell className="text-right tabular-nums text-muted-foreground">
 											{formatCount(t.spans)}
 										</TableCell>
 										<TableCell className="text-right tabular-nums">
@@ -584,22 +705,24 @@ export function TracesTab() {
 										<TableCell className="text-right text-muted-foreground pr-6">
 											{t.when}
 										</TableCell>
-									</TableRow>
+									</PieceRow>
 								))}
 							</TableBody>
 						</Table>
 					</TooltipProvider>
 
 					{rows.length > 0 && (
-						<PaginationFooter
-							page={0}
-							pageSize={pageSize}
-							total={rows.length}
-							shown={rows.length}
-							noun={["trace", "traces"]}
-							onPageChange={() => {}}
-							onPageSizeChange={setPageSize}
-						/>
+						<Piece>
+							<PaginationFooter
+								page={0}
+								pageSize={pageSize}
+								total={rows.length}
+								shown={rows.length}
+								noun={["trace", "traces"]}
+								onPageChange={() => {}}
+								onPageSizeChange={setPageSize}
+							/>
+						</Piece>
 					)}
 				</div>
 			</div>

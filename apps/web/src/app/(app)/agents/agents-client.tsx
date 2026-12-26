@@ -45,11 +45,12 @@ import { useRange } from "@/components/app/range-context";
 import { RangeControl } from "@/components/app/range-picker";
 import { RelativeTime } from "@/components/app/relative-time";
 import {
-  formatCost,
+  formatCostFixed,
   formatCount,
   formatDuration,
   formatTokens,
 } from "@/lib/format";
+import { rowNav } from "@/lib/row-nav";
 import { trpc } from "@/utils/trpc";
 import { AgentsHeader } from "./header";
 
@@ -57,7 +58,6 @@ const PAGE_SIZES = [25, 50, 100];
 
 type AgentSortKey =
   | "name"
-  | "spans"
   | "tokens"
   | "latency"
   | "errors"
@@ -66,7 +66,6 @@ type AgentSortKey =
 
 const AGENT_SORT_KEYS = [
   "name",
-  "spans",
   "tokens",
   "latency",
   "errors",
@@ -176,7 +175,13 @@ export function AgentsClient() {
       <div
         className={cn("flex flex-col gap-4 mt-1", entrance && "page-fade-in")}
       >
-        <Toolbar>
+        <Toolbar
+          trailing={
+            <>
+              <RangeControl value={range} onChange={setRange} />
+            </>
+          }
+        >
           <SearchInput
             value={search}
             onChange={setSearch}
@@ -196,9 +201,6 @@ export function AgentsClient() {
               patchParams({ q: "", errors: "" });
             }}
           />
-          <div className="ml-auto flex items-center gap-3">
-            <RangeControl value={range} onChange={setRange} />
-          </div>
         </Toolbar>
 
         {!agents.isLoading && rows.length === 0 && page === 0 ? (
@@ -230,15 +232,6 @@ export function AgentsClient() {
                   <TableRow>
                     <SortableHead sortKey="name" sort={sort} onSort={toggle}>
                       Agent
-                    </SortableHead>
-                    <SortableHead
-                      sortKey="spans"
-                      sort={sort}
-                      onSort={toggle}
-                      align="right"
-                      className="w-32"
-                    >
-                      Spans
                     </SortableHead>
                     <SortableHead
                       sortKey="tokens"
@@ -288,16 +281,15 @@ export function AgentsClient() {
                       <TableRow
                         key={a.agentName}
                         interactive
-                        onClick={() =>
-                          router.push(
-                            `/agents/${encodeURIComponent(a.agentName)}`
-                          )
-                        }
+                        {...rowNav(
+                          router,
+                          `/agents/${encodeURIComponent(a.agentName)}`
+                        )}
                       >
                         <TableCell className="h-12">
                           <div className="flex min-w-0 items-center gap-2">
                             <AgentIcon name={a.agentName} className="size-4" />
-                            <span className="truncate font-medium">
+                            <span className="truncate font-normal">
                               {a.agentName}
                             </span>
                             {/* Compact error count — colored text, no pill. */}
@@ -313,9 +305,6 @@ export function AgentsClient() {
                           </div>
                         </TableCell>
                         <TableCell align="right" className="tabular-nums">
-                          {formatCount(a.spanCount)}
-                        </TableCell>
-                        <TableCell align="right" className="tabular-nums">
                           {formatTokens(a.totalTokens)}
                         </TableCell>
                         <TableCell align="right" className="tabular-nums">
@@ -326,7 +315,7 @@ export function AgentsClient() {
                           thresholds={costQuantiles}
                           bold
                         >
-                          {formatCost(a.totalCost, 4)}
+                          {formatCostFixed(a.totalCost, 4)}
                         </HeatCell>
                         <TableCell
                           align="right"
@@ -364,7 +353,6 @@ export function AgentsClient() {
 // Skeleton column spec for the loading body rows (see TableRowsSkeleton).
 const SKELETON_COLS = [
   { icon: true, w: "w-28" },
-  { align: "right", w: "w-10" },
   { align: "right", w: "w-12" },
   { align: "right", w: "w-14" },
   { align: "right", w: "w-16" },

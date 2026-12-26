@@ -21,20 +21,22 @@ import {
   IconAffiliateFilled,
   IconAlertTriangle,
   IconCpu,
+  IconFilter2,
   IconGhost,
   IconMessage2Filled,
   IconPlayerStopFilled,
-  IconPlus,
   IconSitemap,
   IconSitemapFilled,
   IconTag,
   IconTagFilled,
   IconUser,
+  IconFileHorizontal,
+  IconFileHorizontalFilled,
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { AgentIcon } from "@/components/app/agent-icon";
 import { CustomerAvatar } from "@/components/app/customer-avatar";
@@ -67,10 +69,10 @@ import { ModelLogo, formatModelName } from "@/components/model-logo";
 import {
   formatCostFixed,
   formatCount,
-  formatDuration,
   formatSpanDuration,
   formatTokens,
 } from "@/lib/format";
+import { rowNav } from "@/lib/row-nav";
 import { trpc } from "@/utils/trpc";
 import { TracesHeader } from "./header";
 
@@ -86,8 +88,14 @@ const WorkflowIconFilled = (p: { className?: string }) => (
 const MetaValueIcon = (p: { className?: string }) => (
   <IconTagFilled className={cn(p.className, "text-fuchsia-500")} />
 );
+// Prompt version option identity — lime, like the agent page's versions card.
+const PromptVersionIcon = (p: { className?: string }) => (
+  <IconFileHorizontalFilled
+    className={cn(p.className, "text-lime-400 dark:text-lime-600")}
+  />
+);
 
-type SecondaryFilter = "workflow" | "customer" | "meta";
+type SecondaryFilter = "workflow" | "customer" | "meta" | "prompt";
 
 /** The "+ Filter" menu that summons the collapsed secondary filters. A separate
  * component (rendered inside Toolbar) so useFilterGroupItem sees the toolbar's
@@ -97,11 +105,16 @@ function AddFilterMenu({
   showWorkflow,
   showCustomer,
   showMeta,
+  showPrompt,
+  canPrompt,
   onAdd,
 }: {
   showWorkflow: boolean;
   showCustomer: boolean;
   showMeta: boolean;
+  showPrompt: boolean;
+  /** Prompt version needs an agent with inferred versions. */
+  canPrompt: boolean;
   onAdd: (k: SecondaryFilter) => void;
 }) {
   const group = useFilterGroupItem();
@@ -127,6 +140,7 @@ function AddFilterMenu({
         render={
           <Button
             variant="outline"
+            size="icon"
             className="font-normal transition-[color,box-shadow] bg-card active:scale-100 text-muted-foreground/50 hover:text-muted-foreground/50 aria-expanded:text-muted-foreground/50"
             onMouseEnter={group.onTriggerMouseEnter}
           />
@@ -134,8 +148,7 @@ function AddFilterMenu({
       >
         {/* Raw hex like the FilterSelect trigger icons — opacity on icons
 				    reads muddier than on text. */}
-        <IconPlus className="text-[#B8B8B8] dark:text-[#5B5B5B]" />
-        Filter
+        <IconFilter2 className="text-[#B8B8B8] dark:text-[#5B5B5B]" />
       </DropdownMenuTrigger>
       <DropdownMenuContent
         className="w-auto min-w-36"
@@ -172,6 +185,16 @@ function AddFilterMenu({
             Metadata
           </DropdownMenuItem>
         )}
+        {canPrompt && !showPrompt && (
+          <DropdownMenuItem
+            onClick={() => {
+              pendingAdd.current = "prompt";
+            }}
+          >
+            <IconFileHorizontal />
+            Prompt version
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -197,6 +220,7 @@ export function TracesClient() {
   // the URL so the view survives reload/back and can be shared.
   const [params, patchParams] = useUrlFilters({
     agent: "",
+    prompt: "",
     workflow: "",
     customer: "",
     model: "",
@@ -208,6 +232,9 @@ export function TracesClient() {
     size: "25",
   });
   const agentFilter = params.agent;
+  // Prompt version (an id from agents.promptVersions) — only meaningful
+  // together with the agent it belongs to.
+  const promptFilter = params.prompt;
   const workflowFilter = params.workflow;
   const customerFilter = params.customer;
   const modelFilter = params.model;
@@ -226,6 +253,7 @@ export function TracesClient() {
     : 25;
   const hasFilters = !!(
     agentFilter ||
+    promptFilter ||
     workflowFilter ||
     customerFilter ||
     modelFilter ||
@@ -233,15 +261,14 @@ export function TracesClient() {
     errorsOnly
   );
 
-  // Secondary filters (workflow/customer/metadata) stay out of the toolbar
-  // until applied via the "+ Filter" menu — `added` tracks the ones summoned
-  // this session so an empty select can sit open before a value is picked.
-  const [added, setAdded] = useState<Set<"workflow" | "customer" | "meta">>(
-    () => new Set()
-  );
-  const addFilter = (k: "workflow" | "customer" | "meta") =>
+  // Secondary filters (workflow/customer/metadata/prompt version) stay out of
+  // the toolbar until applied via the "+ Filter" menu — `added` tracks the
+  // ones summoned this session so an empty select can sit open before a value
+  // is picked.
+  const [added, setAdded] = useState<Set<SecondaryFilter>>(() => new Set());
+  const addFilter = (k: SecondaryFilter) =>
     setAdded((s) => new Set(s).add(k));
-  const removeFilter = (k: "workflow" | "customer" | "meta") =>
+  const removeFilter = (k: SecondaryFilter) =>
     setAdded((s) => {
       const next = new Set(s);
       next.delete(k);
@@ -269,6 +296,33 @@ export function TracesClient() {
     }),
     enabled: !!projectId,
   });
+
+  // Prompt versions of the selected agent, for the version filter.
+  // Prompt versions for the filter: the picked agent's, or every agent's
+  // (labelled with the agent) when none is picked.
+  const promptVersions = useQuery({
+    ...trpc.agents.promptVersions.queryOptions({
+      projectId: projectId!,
+      agentName: agentFilter || undefined,
+    }),
+    enabled: !!projectId,
+  });
+  const promptOptions = useMemo(
+    () =>
+      (promptVersions.data?.versions ?? [])
+        .slice()
+        .reverse()
+        .map((v) => ({
+          value: v.id,
+          label: `${agentFilter ? "" : `${v.agentName} · `}v${v.number}`,
+          hint: v.current ? "current" : undefined,
+          icon: PromptVersionIcon,
+        })),
+    [promptVersions.data, agentFilter]
+  );
+  const promptAgentOf = (versionId: string) =>
+    promptVersions.data?.versions.find((v) => v.id === versionId)?.agentName ??
+    "";
 
   // Workflow names for the filter dropdown.
   const workflowsList = useQuery({
@@ -328,6 +382,7 @@ export function TracesClient() {
       from: range.from.toISOString(),
       to: range.to.toISOString(),
       agentName: agentFilter || undefined,
+      promptVersionId: promptFilter || undefined,
       workflowName: workflowFilter || undefined,
       customerId: customerFilter || undefined,
       modelId: modelFilter || undefined,
@@ -368,7 +423,11 @@ export function TracesClient() {
   const showWorkflow = added.has("workflow") || !!workflowFilter;
   const showCustomer = added.has("customer") || !!customerFilter;
   const showMeta = added.has("meta") || !!metaKeyFilter;
-  const canAddFilter = !showWorkflow || !showCustomer || !showMeta;
+  // Prompt version is offered once any agent has inferred versions.
+  const canPrompt = promptOptions.length > 0;
+  const showPrompt = added.has("prompt") || !!promptFilter;
+  const canAddFilter =
+    !showWorkflow || !showCustomer || !showMeta || (canPrompt && !showPrompt);
   const agentOptions = (agentsList.data ?? []).map((name) => ({
     value: name,
     label: name,
@@ -429,12 +488,23 @@ export function TracesClient() {
       <div
         className={cn("flex flex-col gap-4 mt-1", entrance && "page-fade-in")}
       >
-        <Toolbar>
+        <Toolbar
+          trailing={
+            <>
+              <RangeControl value={range} onChange={setRange} />
+            </>
+          }
+        >
           {/* Hero filters stay inline; the rest live behind "+ Filter" and
                 only occupy the toolbar while applied (or freshly summoned). */}
           <FilterSelect
             value={agentFilter}
-            onChange={(v) => patchParams({ agent: v })}
+            onChange={(v) => {
+              patchParams({ agent: v, prompt: "" });
+              // Versions belong to one agent; a summoned prompt select
+              // doesn't carry over to the next.
+              removeFilter("prompt");
+            }}
             allLabel="Any agent"
             icon={IconGhost}
             options={agentOptions}
@@ -446,6 +516,15 @@ export function TracesClient() {
             icon={IconCpu}
             options={modelOptions}
           />
+
+          <ToggleChip
+            active={errorsOnly}
+            onClick={() => patchParams({ errors: errorsOnly ? "" : "1" })}
+          >
+            <IconAlertTriangle className="size-3.5" />
+            Errors only
+          </ToggleChip>
+
           {showWorkflow && (
             <FilterSelect
               value={workflowFilter}
@@ -495,26 +574,39 @@ export function TracesClient() {
               allowFreeText={metaValuesList.data?.truncated ?? false}
             />
           )}
+          {showPrompt && (
+            <FilterSelect
+              value={promptFilter}
+              onChange={(v) => {
+                // A version belongs to one agent: picking it without an agent
+                // filter narrows to that agent as well, so the two agree.
+                patchParams({
+                  prompt: v,
+                  agent: agentFilter || (v ? promptAgentOf(v) : ""),
+                });
+                if (!v) removeFilter("prompt");
+              }}
+              allLabel="Any prompt version"
+              icon={IconFileHorizontal}
+              options={promptOptions}
+            />
+          )}
           {canAddFilter && (
             <AddFilterMenu
               showWorkflow={showWorkflow}
               showCustomer={showCustomer}
               showMeta={showMeta}
+              showPrompt={showPrompt}
+              canPrompt={canPrompt}
               onAdd={addFilter}
             />
           )}
-          <ToggleChip
-            active={errorsOnly}
-            onClick={() => patchParams({ errors: errorsOnly ? "" : "1" })}
-          >
-            <IconAlertTriangle className="size-3.5" />
-            Errors only
-          </ToggleChip>
           <ClearFiltersButton
             show={hasFilters}
             onClick={() => {
               patchParams({
                 agent: "",
+                prompt: "",
                 workflow: "",
                 customer: "",
                 model: "",
@@ -525,9 +617,6 @@ export function TracesClient() {
               setAdded(new Set());
             }}
           />
-          <div className="ml-auto">
-            <RangeControl value={range} onChange={setRange} />
-          </div>
         </Toolbar>
 
         {!traces.isLoading && rows.length === 0 && page === 0 ? (
@@ -570,7 +659,7 @@ export function TracesClient() {
                       sort={sort}
                       onSort={toggle}
                       align="right"
-                      className="w-32"
+                      className="w-28"
                     >
                       Spans
                     </SortableHead>
@@ -579,7 +668,7 @@ export function TracesClient() {
                       sort={sort}
                       onSort={toggle}
                       align="right"
-                      className="w-36"
+                      className="w-30"
                     >
                       Tokens
                     </SortableHead>
@@ -588,7 +677,7 @@ export function TracesClient() {
                       sort={sort}
                       onSort={toggle}
                       align="right"
-                      className="w-36"
+                      className="w-32"
                     >
                       Duration
                     </SortableHead>
@@ -597,7 +686,7 @@ export function TracesClient() {
                       sort={sort}
                       onSort={toggle}
                       align="right"
-                      className="w-40"
+                      className="w-38"
                     >
                       Cost
                     </SortableHead>
@@ -606,7 +695,7 @@ export function TracesClient() {
                       sort={sort}
                       onSort={toggle}
                       align="right"
-                      className="w-40"
+                      className="w-36"
                     >
                       When
                     </SortableHead>
@@ -626,6 +715,7 @@ export function TracesClient() {
                               ]
                             : SKELETON_COLS
                         }
+                        rowHeight="h-16"
                       />
                     ) : null
                   ) : (
@@ -633,13 +723,12 @@ export function TracesClient() {
                       <TableRow
                         key={t.traceId}
                         interactive
-                        onClick={() =>
-                          router.push(
-                            `/traces/${encodeURIComponent(t.traceId)}`
-                          )
-                        }
+                        {...rowNav(
+                          router,
+                          `/traces/${encodeURIComponent(t.traceId)}`
+                        )}
                       >
-                        <TableCell>
+                        <TableCell className="h-16">
                           <div className="min-w-0 flex justify-between items-center">
                             {/* min-w-0: flex items refuse to shrink below their content
 														    by default, so without it the meta line overflows into the
@@ -651,7 +740,7 @@ export function TracesClient() {
                                     SDK falls back to the agent name, which is
                                     just noise repeated down the column), then
                                     the raw id. */}
-                                <span className="truncate font-medium text-[13px]">
+                                <span className="truncate text-[14px]">
                                   {t.userMessage ??
                                     (t.traceName && t.traceName !== t.agentName
                                       ? t.traceName
@@ -802,7 +891,7 @@ export function TracesClient() {
                             )}
                           </TableCell>
                         )}
-                        <TableCell className="text-right tabular-nums">
+                        <TableCell className="text-right tabular-nums text-muted-foreground">
                           {formatCount(t.spanCount)}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">

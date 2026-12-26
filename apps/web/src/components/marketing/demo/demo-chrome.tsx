@@ -1,15 +1,30 @@
 "use client";
 
+import { Badge } from "@foglamp/ui/components/badge";
 import { Button } from "@foglamp/ui/components/button";
 import { cn } from "@foglamp/ui/lib/utils";
-import { IconArrowUpRight, IconChevronRight } from "@tabler/icons-react";
+import {
+	IconArrowUpRight,
+	IconChevronRight,
+	IconCpu,
+	IconMessage2Filled,
+} from "@tabler/icons-react";
 import type { Route } from "next";
 import { useState } from "react";
 
+import { DRAWER_BUTTON_CLASS } from "@/components/app/button-styles";
 import { navItem } from "@/components/app/nav";
 import { PageHeader } from "@/components/app/page-parts";
-import { RangeControl } from "@/components/app/range-picker";
+import {
+	isQuickPreset,
+	QUICK_PRESETS,
+	RangePicker,
+	RangePresetButton,
+} from "@/components/app/range-picker";
+import { formatModelName, ModelLogo } from "@/components/model-logo";
 import { resolvePreset } from "@/lib/range";
+
+import { Piece, useEntering } from "./piece";
 
 // The demo reuses the dashboard's real chrome (Toolbar, SearchInput,
 // FilterSelect, SortableHead, PaginationFooter, RangeControl…) directly, since
@@ -17,10 +32,37 @@ import { resolvePreset } from "@/lib/range";
 // are wired to routing (Link) or app context.
 
 /** The real RangeControl bound to local state — fully interactive, but the
- * mock data doesn't refetch, so it's effectively decorative. */
+ * mock data doesn't refetch, so it's effectively decorative. Laid out here
+ * rather than through RangeControl so each preset chip and the picker is a
+ * piece of the hero entrance (see piece.tsx) and lands on its own turn.
+ * Outside the entrance a piece renders in place, so the tabs and detail
+ * views that mount later look exactly like the real control. */
 export function DemoRange() {
 	const [range, setRange] = useState(() => resolvePreset("24h"));
-	return <RangeControl value={range} onChange={setRange} />;
+	// While the entrance runs, the row keeps 3D so each piece's lift reads.
+	const entering = useEntering();
+	return (
+		<div
+			className={cn("flex items-center gap-2", entering && "transform-3d")}
+		>
+			{QUICK_PRESETS.map((key) => (
+				<Piece key={key}>
+					<RangePresetButton
+						preset={key}
+						active={range.key === key}
+						onClick={() => setRange(resolvePreset(key))}
+					/>
+				</Piece>
+			))}
+			<Piece>
+				<RangePicker
+					value={range}
+					onChange={setRange}
+					compact={isQuickPreset(range)}
+				/>
+			</Piece>
+		</div>
+	);
 }
 
 /** List-page header — the real RouteHeader minus the range context: same
@@ -96,7 +138,10 @@ export function DetailHeader({
 					{titleTrailing}
 				</h1>
 			</div>
-			{actions && <div className="flex items-center gap-2">{actions}</div>}
+			{actions && (
+				// Nudge actions down so they line up with the title text.
+				<div className="flex items-center gap-2 translate-y-1">{actions}</div>
+			)}
 		</div>
 	);
 }
@@ -117,12 +162,95 @@ export function DemoContextChip({
 	return (
 		<Button
 			variant="outline"
-			className="max-w-xs justify-start font-normal transition-[color,box-shadow] active:scale-100 dark:border-0 dark:shadow-(--custom-outline-shadow)"
+			className="max-w-xs justify-start bg-card hover:bg-muted/50 aria-expanded:bg-muted/50 dark:hover:bg-muted dark:aria-expanded:bg-muted font-normal transition-[color,box-shadow] active:scale-100 dark:border-0 dark:shadow-(--custom-outline-shadow)"
 			onClick={onClick}
 		>
 			<ChipIcon className={cn("size-3.5 shrink-0", iconClassName)} />
 			<span className="truncate">{label}</span>
 			<IconArrowUpRight className="size-3.5 shrink-0 -ml-0.5 mt-px text-muted-foreground" />
 		</Button>
+	);
+}
+
+/** The runs drawers' "See session" button — the real `SessionButton` with
+ * the demo's in-app navigation instead of a link. */
+export function DemoSessionButton({ onClick }: { onClick: () => void }) {
+	return (
+		<Button
+			size="sm"
+			variant="secondary"
+			className={cn("w-fit", DRAWER_BUTTON_CLASS)}
+			onClick={onClick}
+		>
+			<IconMessage2Filled className="text-sky-500" />
+			See session
+			<IconArrowUpRight className="mt-px" />
+		</Button>
+	);
+}
+
+/** Static context chip for the model(s) a session or trace ran on — the real
+ * ModelChip built on DemoContextChip. One model shows its logo and display
+ * name; several overlap their logos (capped at three) and read "n models". */
+export function DemoModelChip({ models }: { models: string[] }) {
+	if (models.length === 0) return null;
+	const only = models[0];
+	if (models.length === 1 && only) {
+		return (
+			<DemoContextChip
+				icon={(p) => <ModelLogo modelId={only} className={p.className} />}
+				iconClassName=""
+				label={formatModelName(only)}
+			/>
+		);
+	}
+	const shown = models.slice(0, 3);
+	return (
+		<span title={models.map((m) => formatModelName(m)).join(", ")}>
+			<DemoContextChip
+				icon={(p) => (
+					<span className={cn("flex items-center -space-x-1.5", p.className)}>
+						{shown.map((m) => (
+							<span
+								key={m}
+								className="flex size-4 items-center justify-center rounded-full bg-card ring-1 ring-card"
+							>
+								<ModelLogo modelId={m} className="size-3" />
+							</span>
+						))}
+						{models.length > shown.length && (
+							<IconCpu className="size-3 text-muted-foreground" />
+						)}
+					</span>
+				)}
+				iconClassName="w-auto"
+				label={`${models.length} models`}
+			/>
+		</span>
+	);
+}
+
+/** `v3` chip for a run's inferred prompt version — the real PromptVersionChip
+ * with its link to the agent page swapped for the demo's in-app navigation. */
+export function DemoPromptVersionChip({
+	version,
+	onClick,
+	className,
+}: {
+	version: { id: string; number: number } | null | undefined;
+	onClick?: () => void;
+	className?: string;
+}) {
+	if (!version) return null;
+	return (
+		<Badge
+			variant="sky"
+			size="sm"
+			className={cn("font-mono normal-case tabular-nums", className)}
+			title="Prompt version — see all versions"
+			render={<button type="button" onClick={onClick} />}
+		>
+			{`v${version.number}`}
+		</Badge>
 	);
 }

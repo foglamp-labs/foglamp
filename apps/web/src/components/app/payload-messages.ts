@@ -1,15 +1,3 @@
-// Normalizes a span/trace input or output payload into messages → parts, so the
-// UI can render a conversation instead of a wall of JSON.
-//
-// These payloads are Vercel AI SDK v7 shapes captured verbatim by the foglamp
-// SDK (not OpenTelemetry GenAI conventions): an array of `{role, content}`
-// messages, a bare array of content parts, or a plain (markdown) string. The
-// database stores them as opaque strings, so nothing here can assume a schema —
-// every unrecognized shape has to survive as JSON rather than throw. In
-// particular, payloads over 1MB are stored truncated with a `…[truncated]`
-// suffix, which means `JSON.parse` failing is a routine path on real traces,
-// not an edge case.
-
 export type Part =
 	| { kind: "text"; text: string }
 	/** Model thinking — same payload as text, but never the answer. */
@@ -119,6 +107,54 @@ export function toMessages(value: string): Message[] | null {
 	}
 	// A bare array of parts (typical for assistant output) → one roleless block.
 	return [{ role: null, parts: items.map(partFrom) }];
+}
+
+const ROLE_LINE = /^(user|assistant|system|tool): ?/;
+const TOOL_LINE = /^\[tool-(call|result) ([^\]\s]+)\] ?(.*)$/;
+
+/** Reverse the judge's flattening of a message payload: `buildContext`
+ * renders `[{role, content}]` as `role: text` blocks separated by blank lines,
+ * with tool parts as `[tool-call name] {json}` lines. Parsing that back gives
+ * the same turns the transcript renderer shows for the raw trace, while still
+ * being exactly the text the judge read. Returns null when no role prefix is
+ * found (a plain answer or prose payload). */
+export function fromHumanized(value: string): Message[] | null {
+	const out: Message[] = [];
+	let cur: Message | null = null;
+	let text: string[] = [];
+	const flush = () => {
+		if (!cur) return;
+		const t = text.join("\n").trim();
+		if (t) cur.parts.push({ kind: "text", text: t });
+		text = [];
+	};
+	for (const rawLine of value.split("\n")) {
+		let line = rawLine;
+		const role = ROLE_LINE.exec(line);
+		if (role) {
+			flush();
+			cur = { role: role[1] ?? null, parts: [] };
+			out.push(cur);
+			line = line.slice(role[0].length);
+		}
+		const tool = TOOL_LINE.exec(line);
+		if (tool && cur) {
+			flush();
+			let data: unknown = tool[3];
+			try {
+				data = JSON.parse(tool[3] ?? "");
+			} catch {}
+			cur.parts.push({
+				kind: tool[1] === "call" ? "tool-call" : "tool-result",
+				name: tool[2] ?? "tool",
+				data,
+			});
+			continue;
+		}
+		if (cur) text.push(line);
+	}
+	flush();
+	return out.length > 0 ? out : null;
 }
 
 /** How many leading messages of `current` are carried over unchanged from

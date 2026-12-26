@@ -20,7 +20,7 @@ import { Streamdown } from "streamdown";
 
 import { AgentIcon } from "@/components/app/agent-icon";
 import { CopyButton } from "@/components/app/copy-button";
-import { ContextChip } from "@/components/app/context-chip";
+import { Chip, ContextChip } from "@/components/app/context-chip";
 import { CustomerAvatar } from "@/components/app/customer-avatar";
 import { HEAT_SHADES } from "@/components/app/heat-cell";
 import {
@@ -29,12 +29,9 @@ import {
   useSkeletonShown,
 } from "@/components/app/hooks";
 import { markdownComponents } from "@/components/app/markdown";
+import { ModelChip } from "@/components/app/model-chip";
 import { navItem } from "@/components/app/nav";
-import {
-  EmptyState,
-  NoProject,
-  PageHeader,
-} from "@/components/app/page-parts";
+import { EmptyState, NoProject, PageHeader } from "@/components/app/page-parts";
 import { useProject } from "@/components/app/project-context";
 import { RelativeTime } from "@/components/app/relative-time";
 import {
@@ -144,30 +141,31 @@ export function SessionDetailClient({ sessionId }: { sessionId: string }) {
       {detail.isLoading && showSkeleton && (
         <div
           className={cn(
-            "mt-1 flex flex-wrap items-center gap-2 px-7",
-            entrance && "page-fade-in"
+            "mt-1 flex flex-wrap items-center gap-2 px-6",
+            entrance && "page-fade-in",
           )}
         >
           {/* Plain divs, not <Skeleton> — its base corner-squircle squares off
               rounded-full, and these must read as the pills they stand in for. */}
           <div className="h-8 w-32 animate-pulse rounded-full bg-muted" />
           <div className="h-8 w-28 animate-pulse rounded-full bg-muted" />
+          <div className="h-8 w-36 animate-pulse rounded-full bg-muted" />
         </div>
       )}
 
       {/* Context chips: the customer this session served and the agent that
 				    ran it — same linked-entity pills as the trace detail page. */}
-      {(data?.customer || data?.agentName) && (
+      {(data?.customer || data?.agentName || data?.models.length) && (
         <div
           className={cn(
-            "mt-1 flex flex-wrap items-center gap-2 text-xs px-7",
-            entrance && !skeletonShown && "page-fade-in"
+            "mt-1 flex flex-wrap items-center gap-2 text-xs px-6",
+            entrance && !skeletonShown && "page-fade-in",
           )}
         >
           {data.customer && (
             <ContextChip
               href={`/traces?customer=${encodeURIComponent(
-                data.customer.customerId
+                data.customer.customerId,
               )}`}
               icon={(p) => (
                 <CustomerAvatar
@@ -196,6 +194,7 @@ export function SessionDetailClient({ sessionId }: { sessionId: string }) {
               label={data.agentName}
             />
           )}
+          <ModelChip models={data.models} />
         </div>
       )}
 
@@ -222,7 +221,7 @@ export function SessionDetailClient({ sessionId }: { sessionId: string }) {
         <div
           className={cn(
             "flex flex-col gap-6 mt-1",
-            entrance && !skeletonShown && "page-fade-in"
+            entrance && !skeletonShown && "page-fade-in",
           )}
         >
           <div className="grid gap-8 lg:grid-cols-[180px_minmax(0,1fr)] mt-2 px-8">
@@ -272,7 +271,7 @@ export function SessionDetailClient({ sessionId }: { sessionId: string }) {
                         className={cn(
                           "ml-auto tabular-nums",
                           costShade(t.totalCost, costThresholds) ??
-                            "text-muted-foreground"
+                            "text-muted-foreground",
                         )}
                       >
                         {formatCost(t.totalCost)}
@@ -361,13 +360,7 @@ function SessionStats({
   );
 }
 
-function SessionStat({
-  label,
-  value,
-}: {
-  label: string;
-  value: ReactNode;
-}) {
+function SessionStat({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <span className="text-xs text-muted-foreground">{label}</span>
@@ -395,7 +388,7 @@ function TurnBlock({
           ? "border-rose-500"
           : isAborted
             ? "border-amber-500"
-            : "border-transparent"
+            : "border-transparent",
       )}
     >
       {/* Turn header: index, time, status, and a link to the full trace. */}
@@ -448,22 +441,22 @@ function TurnBlock({
       {turn.toolCalls.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 pl-9">
           {turn.toolCalls.map((tc) => (
-            <Link
+            <Chip
               key={tc.name}
               href={`/traces/${encodeURIComponent(turn.traceId)}`}
               title={`View ${tc.name} in the trace`}
-              className={cn(
-                "inline-flex items-center gap-1 rounded-full border bg-card/40 px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground",
-                tc.errorCount > 0 &&
-                  "border-rose-500/40 text-rose-600 dark:text-rose-400 hover:text-rose-600 dark:hover:text-rose-400"
-              )}
-            >
-              <IconTool className="size-3 shrink-0" />
-              <span className="truncate max-w-40 font-mono">{tc.name}</span>
-              {tc.count > 1 && (
-                <span className="tabular-nums">×{tc.count}</span>
-              )}
-            </Link>
+              tone={tc.errorCount > 0 ? "error" : "ok"}
+              icon={
+                <IconTool
+                  className={cn(
+                    "size-3 shrink-0 fill-current stroke-1 mb-px",
+                    tc.errorCount > 0 ? "text-current" : "text-blue-500",
+                  )}
+                />
+              }
+              label={<span className="font-mono">{tc.name}</span>}
+              trailing={tc.count > 1 ? `×${tc.count}` : undefined}
+            />
           ))}
         </div>
       )}
@@ -494,14 +487,14 @@ function Bubble({
   return (
     <div className="group/bubble flex gap-3">
       <div
-        className={`${isUser && "mt-1.5"} flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground shadow-(--custom-shadow)`}
+        className={`${isUser && "mt-1.5"} flex size-6 shrink-0 items-center justify-center rounded-full bg-muted-foreground/15 text-muted-foreground shadow-(--custom-shadow)`}
       >
         <Icon className="size-3.5" />
       </div>
       <div
         className={
           isUser
-            ? "min-w-0 flex-1 corner-squircle rounded-lg squircle:rounded-2xl bg-card dark:bg-muted-foreground/20 shadow-(--custom-shadow) px-3 py-2.5"
+            ? "min-w-0 flex-1 corner-squircle rounded-lg squircle:rounded-2xl bg-card dark:bg-muted-foreground/10 shadow-(--custom-shadow) px-3 py-2.5"
             : "min-w-0 flex-1 px-1 py-0"
         }
       >
@@ -620,7 +613,7 @@ function TurnSkeleton({ lines = 3 }: { lines?: number }) {
               key={i}
               className={cn(
                 "h-3.5",
-                i === lines - 1 ? "w-2/3" : i % 2 ? "w-11/12" : "w-full"
+                i === lines - 1 ? "w-2/3" : i % 2 ? "w-11/12" : "w-full",
               )}
             />
           ))}

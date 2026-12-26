@@ -37,7 +37,7 @@ import {
 	sortRows,
 	useTableSort,
 } from "@/components/app/data-table";
-import { formatDuration } from "@/lib/format";
+import { formatCostFixed, formatDuration } from "@/lib/format";
 
 import { DemoListHeader } from "../demo-chrome";
 import { ALERTS, type AlertRow } from "../mock-data";
@@ -89,18 +89,18 @@ export function AlertsTab() {
 
 	return (
 		<>
-			<DemoListHeader
-				href="/alerts"
-				title="Alerts"
-				actions={
-					<Button size="sm">
-						<IconPlus />
-						New alert
-					</Button>
-				}
-			/>
+			<DemoListHeader href="/alerts" title="Alerts" />
 			<div className="flex flex-col gap-4 mt-1">
-				<Toolbar>
+				{/* Like the app: "New alert" trails the filters on the toolbar row,
+				    not the page header. */}
+				<Toolbar
+					trailing={
+						<Button variant="secondary">
+							<IconPlus strokeWidth={2.4} />
+							New alert
+						</Button>
+					}
+				>
 					<SearchInput
 						value={search}
 						onChange={setSearch}
@@ -163,7 +163,7 @@ export function AlertsTab() {
 										>
 											<TableCell>
 												<div className="flex min-w-0 items-center gap-2">
-													<span className="truncate font-medium">{r.name}</span>
+													<span className="truncate font-normal">{r.name}</span>
 													{firing && (
 														<span
 															title="Firing"
@@ -195,7 +195,9 @@ export function AlertsTab() {
 												{formatDuration(r.windowSeconds * 1000)}
 											</TableCell>
 											<TableCell className="text-right tabular-nums">
-												{formatAlertMetricValue(r.metric, r.currentValue)}
+												{r.metric === "cost"
+													? formatCostFixed(r.currentValue, 4)
+													: formatAlertMetricValue(r.metric, r.currentValue)}
 											</TableCell>
 											<TableCell
 												align="right"

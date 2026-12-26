@@ -85,7 +85,12 @@ import {
   TableRowsSkeleton,
 } from "@/components/app/page-parts";
 import { useProject } from "@/components/app/project-context";
-import { formatDateTime, formatDuration, formatRelative } from "@/lib/format";
+import {
+  formatCostFixed,
+  formatDateTime,
+  formatDuration,
+  formatRelative,
+} from "@/lib/format";
 import { trpc } from "@/utils/trpc";
 import {
   COMPARISON_OPTIONS,
@@ -487,7 +492,16 @@ export function AlertsClient() {
         </div>
       ) : (
         <div className="flex flex-col gap-4 mt-1">
-          <Toolbar>
+          <Toolbar
+            trailing={
+              <>
+                <Button onClick={() => setOpen(true)} variant="secondary">
+                  <IconPlus strokeWidth={2.4} />
+                  New alert
+                </Button>
+              </>
+            }
+          >
             <SearchInput
               value={search}
               onChange={setSearch}
@@ -507,12 +521,6 @@ export function AlertsClient() {
                 setFiringOnly(false);
               }}
             />
-            <div className="ml-auto flex items-center gap-3">
-              <Button onClick={() => setOpen(true)} variant="secondary">
-                <IconPlus strokeWidth={2.4} />
-                New alert
-              </Button>
-            </div>
           </Toolbar>
 
           {!alerts.isLoading && sorted.length === 0 ? (
@@ -537,11 +545,11 @@ export function AlertsClient() {
                       sortKey="name"
                       sort={sort}
                       onSort={toggle}
-                      className="w-92"
+                      className="w-60"
                     >
                       Alert
                     </SortableHead>
-                    <TableHead className="w-48">Condition</TableHead>
+                    <TableHead className="w-40">Condition</TableHead>
                     <SortableHead
                       sortKey="window"
                       sort={sort}
@@ -578,7 +586,7 @@ export function AlertsClient() {
                         >
                           <TableCell className="h-12">
                             <div className="flex min-w-0 items-center gap-2">
-                              <span className="truncate font-medium">
+                              <span className="truncate font-normal">
                                 {r.name}
                               </span>
                               {firing && (
@@ -617,7 +625,9 @@ export function AlertsClient() {
                           <TableCell className="text-right tabular-nums">
                             {r.lastValue === null
                               ? "—"
-                              : formatAlertMetricValue(r.metric, r.lastValue)}
+                              : r.metric === "cost"
+                                ? formatCostFixed(r.lastValue, 4)
+                                : formatAlertMetricValue(r.metric, r.lastValue)}
                           </TableCell>
                           <TableCell
                             align="right"

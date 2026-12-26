@@ -3,6 +3,192 @@ title: Changelog
 description: "What's new in Foglamp."
 ---
 
+<Update label="October 23, 2026">
+
+## Updates
+
+**Refreshed shutdown notice.** The sidebar card in the hosted app at
+[foglamp.dev](https://foglamp.dev) now reads **Foglamp is sunsetting** and
+uses a sunset icon instead of a warning triangle. The shutdown details are
+unchanged. See [Self-hosting](/self-hosting/overview) to keep running Foglamp
+yourself.
+
+</Update>
+
+<Update label="October 9, 2026">
+
+## New features
+
+**Close sign-ups on self-hosted instances.** Set `AUTH_DISABLE_SIGNUP=true` to
+block new accounts on every sign-in method (password, magic link, and Google).
+Existing users can still sign in. See
+[Configuration](/self-hosting/configuration).
+
+## Updates
+
+**Hosted Foglamp is shutting down on October 18, 2026.** The hosted app at
+[foglamp.dev](https://foglamp.dev) now shows a sidebar notice about the
+shutdown. On that date the hosted service stops and all data is deleted. To
+request an export, email [gustavo@foglamp.dev](mailto:gustavo@foglamp.dev).
+New sign-ups on the hosted app are closed, but existing users can still sign
+in. Self-hosted instances don't show the notice. See
+[Self-hosting](/self-hosting/overview) to keep running Foglamp yourself.
+
+</Update>
+
+<Update label="September 18, 2026">
+
+## Bug fixes
+
+**Foggy links to the right GitHub repo.** [Foggy](/dashboard) used to send
+people to `github.com/foglamp/foglamp` when asked where the code lives, since
+its prompt said "point to GitHub" without naming the org. Both the public and
+in-app prompts now state the canonical `github.com/foglamp-labs/foglamp` URL,
+and the same link is used in API error hints, so "open an issue" links land
+on the real repo.
+
+</Update>
+
+<Update label="September 11, 2026">
+
+## Updates
+
+**Calmer Foggy panel resize.** When you drag the [Foggy](/dashboard) chat
+panel past its minimum or maximum width, the rubber-band stretch now caps at
+28px instead of 48px, so the edge reads as a gentle hint rather than a
+bounce. The min and max widths, and the spring-back on release, are
+unchanged.
+
+</Update>
+
+<Update label="September 4, 2026">
+
+## Bug fixes
+
+**The homepage demo matches the app again.** The interactive demo on
+[foglamp.dev](https://foglamp.dev) now mirrors the [Traces](/dashboard/traces)
+toolbar: **Errors only** sits with the default filters, and **+ Filter** is
+the same icon-only button you see in the dashboard. Prompt version chips in
+the demo also render as a single label, so "v" no longer splits from the
+version number.
+
+</Update>
+
+<Update label="September 3, 2026">
+
+## Improvements
+
+- **Prompt templates read as prose.** On the agent page, a prompt version's
+  template is laid out as a document — headings, lists, paragraphs — instead of
+  a block of monospace text, with a **Raw** toggle for the exact text. Each
+  `{…}` slot is now a chip; hover it to see what runs actually put there and
+  how often. An estimated token count sits above the template. See
+  [Prompt versions](/dashboard/agents#prompt-versions).
+- **Prompt filter everywhere.** The traces list's **Prompt version** filter
+  lives under **+ Filter** and no longer needs an agent selected first;
+  picking a version selects its agent.
+
+</Update>
+
+<Update label="September 2, 2026">
+
+## New features
+
+**Prompt versions (SDK 0.10.0).** Foglamp now knows which system prompt each
+run used, and groups an agent's prompts into versions without you declaring
+anything.
+
+- **System prompt on every run.** The SDK records the `system` text (or an
+  agent's `instructions`) on the root span, plus free metadata: generation
+  settings (temperature, max output tokens, ...), the output schema, provider
+  warnings, and the served model id. The prompt shows in the
+  [trace detail](/dashboard/traces) side panel and the agent drawer. Capture
+  is on by default and follows `recordInputs`; set `recordSystemPrompt: false`
+  to keep the conversation but drop the prompt. See
+  [Configuration](/sdk/configuration).
+- **Versions on the agent page.** A background job normalizes the recorded
+  prompts, folds content that varies between runs (a user's name, a retrieved
+  snippet) into `{…}` slots, and opens a new version when the text actually
+  changes. Each version shows its template, run count, first-seen time, and a
+  diff against the previous version. See
+  [Prompt versions](/dashboard/agents#prompt-versions).
+- **`v3` chips and a traces filter.** Runs carry a prompt-version chip in the
+  trace detail sheet and agent drawer, and the traces list gains a
+  **Prompt** filter once an agent is selected.
+- **Prompt version per scored run.** On an eval's page, each scored run
+  carries the version chip too, so a drop in scores can be read against the
+  prompt change that caused it.
+
+Upgrade the `foglamp` package to **0.10.1** to start recording prompts.
+Traces from older SDK versions keep flowing; they simply show no system
+prompt and don't take part in versioning. Self-hosters: this release adds a
+ClickHouse migration (`0019_system_prompt`) and Postgres tables for versions;
+deploy ingest and server before upgrading clients.
+
+## Bug fixes
+
+**`foglamp` 0.10.0 could not be installed.** Its manifest shipped an
+unresolved `catalog:` dependency range for `uuidv7`, so bun refused to install
+it. 0.10.0 is deprecated on npm; 0.10.1 is the same code with the range
+resolved.
+
+</Update>
+
+<Update label="August 28, 2026">
+
+## New features
+
+**Edit setup decisions before approving.** When a coding agent submits an
+instrumentation plan, every decision on the review page is now editable
+before you approve. Rename agents, workflows, and conversation labels, change
+where the run, thread, and customer ids come from, and toggle customer
+attribution on or off. Edited rows show an **edited** badge with a one-click
+reset, and clearing a field falls back to the detected value. Your agent
+picks up the merged plan automatically, with no changes on the agent side.
+See [Instrument with an AI agent](/ai-instrument).
+
+**Verification report.** After your agent applies the plan, the review page
+turns into a receipt: instrumentation coverage (including skipped calls and
+notes), a before/after map diff, files changed, and any warnings the agent
+raised. Once the plan is verified, it also shows how quickly the first trace
+arrived in [Traces](/dashboard/traces).
+
+## Updates
+
+**Higher-quality architecture maps.** Foglamp now rejects degenerate maps at
+plan upload (no model nodes, everything drawn as an agent, disconnected
+groups) with actionable errors your agent can fix and retry. The setup prompt
+ends with a matching pre-upload checklist, so most maps pass on the first
+try.
+
+**A smoother review page.** Approving closes the tab when the browser allows
+it, and says the tab is safe to close when it doesn't. Rejecting takes a
+two-step confirm, so one stray click can't end a plan. The decision list uses
+the full viewport height, and the long "id comes from" fields wrap in an
+auto-growing textarea instead of hiding text in a single line.
+
+**Structured API errors.** The ingest and server APIs now return JSON error
+bodies with `error`, `code`, and `hint` fields instead of plain text, so both
+humans and agents get something they can act on.
+
+**Markdown for agents on foglamp.dev.** Every marketing page on
+[foglamp.dev](https://foglamp.dev) now has a markdown variant: send
+`Accept: text/markdown` or append `.md` to the path. 404 pages include
+recovery links instead of a bare shell.
+
+## Bug fixes
+
+**No more setup dead ends.** If your agent stops polling after you approve,
+the review page now tells you how to resume it (send the agent any message).
+A plan whose agent dies mid-apply now expires instead of hanging forever, and
+the page nudges you to check the agent's output after 10 minutes of applying.
+
+**Customer attribution can't be approved without an id source.** The Approve
+button is disabled with an inline hint instead of returning a validation
+error after the click.
+
+</Update>
+
 <Update label="August 26, 2026">
 
 ## Updates

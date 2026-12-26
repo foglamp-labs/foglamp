@@ -10,7 +10,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@foglamp/ui/components/alert-dialog";
-import { Badge } from "@foglamp/ui/components/badge";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+} from "@foglamp/ui/components/alert";
 import { Button } from "@foglamp/ui/components/button";
 import {
   Combobox,
@@ -29,6 +33,7 @@ import {
   DialogTitle,
 } from "@foglamp/ui/components/dialog";
 import { Field, FieldLabel } from "@foglamp/ui/components/field";
+import { InputGroupAddon } from "@foglamp/ui/components/input-group";
 import {
   Select,
   SelectContent,
@@ -66,6 +71,7 @@ import {
   IconProgress,
   IconSparkles,
   IconStack2,
+  IconTool,
   IconTrashFilled,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -101,44 +107,79 @@ import {
 import { useProject } from "@/components/app/project-context";
 import { useRange } from "@/components/app/range-context";
 import { RangeControl } from "@/components/app/range-picker";
-import { formatCost, formatPercent } from "@/lib/format";
+import { formatCostFixed, formatPercent } from "@/lib/format";
+import { rowNav } from "@/lib/row-nav";
 import { trpc } from "@/utils/trpc";
 import { EvalsHeader } from "./header";
 
 import {
   EvalSettingsFields,
   type Provider,
+  passThresholdError,
   promptOverrideError,
   settingsParamError,
 } from "./eval-settings-fields";
 import {
   FAMILY_CHIP,
+  FAMILY_ICON,
   familyRank,
-  presetBadgeVariant,
   presetMeta,
 } from "./preset-meta";
 
-// What an eval runs on. Surfaced as an icon'd Select so the two levels read at
-// a glance.
-const LEVELS: {
-  value: "trace" | "span";
+// What an eval runs on. The user picks a target; the trace/span level and the
+// span-type filter are derived from it so nobody has to reason about "levels".
+type TargetId = "trace" | "tool" | "llm";
+const TARGETS: {
+  value: TargetId;
   label: string;
   description: string;
   icon: Icon;
+  level: "trace" | "span";
+  spanType: string;
 }[] = [
   {
     value: "trace",
-    label: "Traces",
-    description: "The whole agent run",
+    label: "Whole trace",
+    description: "The agent's final answer for a run",
     icon: IconAffiliate,
+    level: "trace",
+    spanType: "",
   },
   {
-    value: "span",
-    label: "Spans",
-    description: "Individual steps",
+    value: "tool",
+    label: "Tool calls",
+    description: "Every tool call, scored individually",
+    icon: IconTool,
+    level: "span",
+    spanType: "tool",
+  },
+  {
+    value: "llm",
+    label: "LLM calls",
+    description: "Every model call, scored individually",
     icon: IconStack2,
+    level: "span",
+    spanType: "llm",
   },
 ];
+const targetOf = (id: TargetId) =>
+  TARGETS.find((t) => t.value === id) ?? TARGETS[0];
+/** Recover the target from a saved eval's level + span-type filter. */
+const targetFor = (level: "trace" | "span", spanType?: string | null) =>
+  level === "trace"
+    ? targetOf("trace")
+    : (TARGETS.find((t) => t.level === "span" && t.spanType === spanType) ??
+      TARGETS[1]);
+/** Whether a preset can run on the chosen target. */
+const presetFits = (
+  preset: { level: "trace" | "span" | "both"; spanType?: string | null },
+  target: TargetId
+) => {
+  const t = targetOf(target);
+  if (preset.level === "both") return true;
+  if (preset.level !== t.level) return false;
+  return !preset.spanType || preset.spanType === t.spanType;
+};
 
 const MORPH = { type: "spring", stiffness: 400, damping: 38 } as const;
 
@@ -188,22 +229,22 @@ function AutoHeight({ children }: { children: React.ReactNode }) {
 }
 
 const DEFAULT_FORM = {
-  targetLevel: "trace" as "trace" | "span",
+  target: "trace" as TargetId,
   agentName: "",
   workflowName: "",
-  spanType: "",
   status: "",
   presetId: "",
   judgeProvider: "google" as Provider,
   judgeModel: "",
   sampleRate: "0.1",
+  passThreshold: "0.7",
   substring: "",
   pattern: "",
   maxChars: "4000",
   promptOverride: "",
 };
 
-type EvalSortKey = "name" | "sample" | "passRate" | "avgScore" | "spend";
+type EvalSortKey = "name" | "passRate" | "avgScore" | "spend";
 
 /** The 20/40/60/80th percentile cost thresholds across the list, so each shade
  * holds ~1/5 of evals. Computed client-side (the eval list is small/unpaged). */
@@ -340,7 +381,6 @@ export function EvalsClient() {
     if (sourceFilter) f = f.filter((r) => r.scorerSource === sourceFilter);
     return sortRows(f, sort, {
       name: (r) => r.name,
-      sample: (r) => r.sampleRate,
       passRate: (r) => r.passRate ?? -1,
       avgScore: (r) => r.avgScore ?? -1,
       spend: (r) => r.cost,
@@ -374,7 +414,6 @@ export function EvalsClient() {
     const p = presets.data?.find((x) => x.id === id);
     set({
       presetId: id,
-      targetLevel: p?.level === "span" ? "span" : form.targetLevel,
       judgeProvider: (p?.defaultModel?.provider as Provider) ?? "google",
       judgeModel: p?.defaultModel?.modelId ?? "gemini-3.5-flash-lite",
       // Prefill the prompt editor with the preset default so it's editable.
@@ -387,7 +426,7 @@ export function EvalsClient() {
     const filters = clean({
       agentName: form.agentName,
       workflowName: form.workflowName,
-      spanType: form.targetLevel === "span" ? form.spanType : "",
+      spanType: targetOf(form.target).spanType,
       status: form.status,
     });
     const params: Record<string, unknown> = {};
@@ -416,9 +455,10 @@ export function EvalsClient() {
     create.mutate({
       projectId,
       presetId: form.presetId,
-      targetLevel: form.targetLevel,
+      targetLevel: targetOf(form.target).level,
       filters: Object.keys(filters).length ? filters : undefined,
       sampleRate: Number(form.sampleRate),
+      passThreshold: isJudge ? Number(form.passThreshold) : undefined,
       model: isJudge
         ? { provider: form.judgeProvider, modelId: form.judgeModel.trim() }
         : undefined,
@@ -437,7 +477,8 @@ export function EvalsClient() {
       pattern: form.pattern,
       maxChars: form.maxChars,
     }) ||
-    !!promptOverrideError(selectedPreset, form.promptOverride);
+    !!promptOverrideError(selectedPreset, form.promptOverride) ||
+    (isJudge && !!passThresholdError(form.passThreshold));
 
   // With no evals at all, the create button lives inside the empty state
   // (more discoverable there) instead of the header.
@@ -501,27 +542,25 @@ export function EvalsClient() {
                   {step === 1 && (
                     <div className="flex flex-col gap-4">
                       <Field>
-                        <FieldLabel>Level</FieldLabel>
+                        <FieldLabel>What to score</FieldLabel>
                         <Select
-                          value={form.targetLevel}
-                          onValueChange={(v) =>
-                            set({ targetLevel: v as "trace" | "span" })
-                          }
+                          value={form.target}
+                          onValueChange={(v) => set({ target: v as TargetId })}
                         >
                           <SelectTrigger className="w-full">
                             <SelectValue>
                               {(value) => {
-                                const lvl = LEVELS.find(
-                                  (l) => l.value === value
+                                const t = TARGETS.find(
+                                  (x) => x.value === value
                                 );
-                                if (!lvl) return null;
-                                const LIcon = lvl.icon;
+                                if (!t) return null;
+                                const TIcon = t.icon;
                                 return (
                                   <span className="flex items-center gap-1.5">
-                                    <LIcon className="size-4 text-muted-foreground" />
-                                    {lvl.label}
+                                    <TIcon className="size-4 text-muted-foreground" />
+                                    {t.label}
                                     <span className="text-muted-foreground">
-                                      · {lvl.description}
+                                      · {t.description}
                                     </span>
                                   </span>
                                 );
@@ -529,19 +568,19 @@ export function EvalsClient() {
                             </SelectValue>
                           </SelectTrigger>
                           <SelectContent>
-                            {LEVELS.map((l) => {
-                              const LIcon = l.icon;
+                            {TARGETS.map((t) => {
+                              const TIcon = t.icon;
                               return (
                                 <SelectItem
-                                  key={l.value}
-                                  value={l.value}
-                                  label={l.label}
+                                  key={t.value}
+                                  value={t.value}
+                                  label={t.label}
                                 >
-                                  <LIcon className="size-4 text-muted-foreground mt-0.5" />
+                                  <TIcon className="size-4 text-muted-foreground mt-0.5" />
                                   <span className="flex flex-col">
-                                    <span>{l.label}</span>
+                                    <span>{t.label}</span>
                                     <span className="text-xs text-muted-foreground">
-                                      {l.description}
+                                      {t.description}
                                     </span>
                                   </span>
                                 </SelectItem>
@@ -557,7 +596,19 @@ export function EvalsClient() {
                           inputValue={form.agentName}
                           onInputValueChange={(v) => set({ agentName: v })}
                         >
-                          <ComboboxInput placeholder="any" className="w-full" />
+                          <ComboboxInput placeholder="any" className="w-full">
+                            {/* Same treatment as the alert dialog's metric
+                                select: the chosen agent keeps its icon in
+                                the value, not just in the list. */}
+                            {agentNames.includes(form.agentName) && (
+                              <InputGroupAddon align="inline-start">
+                                <AgentIcon
+                                  name={form.agentName}
+                                  className="size-3.5"
+                                />
+                              </InputGroupAddon>
+                            )}
+                          </ComboboxInput>
                           <ComboboxContent>
                             <ComboboxList>
                               {(item: string) => (
@@ -576,29 +627,6 @@ export function EvalsClient() {
                           </ComboboxContent>
                         </Combobox>
                       </Field>
-                      {form.targetLevel === "span" && (
-                        <Field>
-                          <FieldLabel>Span type (optional)</FieldLabel>
-                          <Select
-                            value={form.spanType}
-                            onValueChange={(v) =>
-                              set({ spanType: v as string })
-                            }
-                          >
-                            <SelectTrigger className="w-full">
-                              <SelectValue placeholder="any" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="">any</SelectItem>
-                              <SelectItem value="llm">llm</SelectItem>
-                              <SelectItem value="tool">tool</SelectItem>
-                              <SelectItem value="embedding">
-                                embedding
-                              </SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </Field>
-                      )}
                     </div>
                   )}
 
@@ -626,7 +654,11 @@ export function EvalsClient() {
                             </p>
                             <div className="grid grid-cols-2 gap-2">
                               {(presets.data ?? [])
-                                .filter((p) => p.source === group.source)
+                                .filter(
+                                  (p) =>
+                                    p.source === group.source &&
+                                    presetFits(p, form.target)
+                                )
                                 .sort(
                                   (a, b) => familyRank(a.id) - familyRank(b.id)
                                 )
@@ -668,11 +700,25 @@ export function EvalsClient() {
                   )}
 
                   {step === 3 && selectedPreset && (
+                    <PreflightNotice
+                      projectId={projectId}
+                      presetId={selectedPreset.id}
+                      targetLevel={targetOf(form.target).level}
+                      filters={clean({
+                        agentName: form.agentName,
+                        workflowName: form.workflowName,
+                        spanType: targetOf(form.target).spanType,
+                        status: form.status,
+                      })}
+                    />
+                  )}
+                  {step === 3 && selectedPreset && (
                     <EvalSettingsFields
                       preset={selectedPreset}
                       judgeModel={form.judgeModel}
                       judgeProvider={form.judgeProvider}
                       sampleRate={form.sampleRate}
+                      passThreshold={form.passThreshold}
                       substring={form.substring}
                       pattern={form.pattern}
                       maxChars={form.maxChars}
@@ -716,7 +762,19 @@ export function EvalsClient() {
       <div
         className={cn("flex flex-col gap-4 mt-1", entrance && "page-fade-in")}
       >
-        <Toolbar>
+        <Toolbar
+          trailing={
+            <>
+              <RangeControl value={range} onChange={setRange} />
+              {!noEvals && (
+                <Button onClick={() => setOpen(true)} variant="secondary">
+                  <IconPlus strokeWidth={2.4} />
+                  New eval
+                </Button>
+              )}
+            </>
+          }
+        >
           <SearchInput
             value={search}
             onChange={setSearch}
@@ -751,15 +809,6 @@ export function EvalsClient() {
               setSourceFilter("");
             }}
           />
-          <div className="ml-auto flex items-center gap-2">
-            <RangeControl value={range} onChange={setRange} />
-            {!noEvals && (
-              <Button onClick={() => setOpen(true)} variant="secondary">
-                <IconPlus strokeWidth={2.4} />
-                New eval
-              </Button>
-            )}
-          </div>
         </Toolbar>
 
         {!evals.isLoading && visible.length === 0 ? (
@@ -794,24 +843,14 @@ export function EvalsClient() {
               <TableHeader>
                 <TableRow>
                   <SortableHead
-                    className="w-40 truncate"
+                    className="w-60 truncate"
                     sortKey="name"
                     sort={sort}
                     onSort={toggle}
                   >
                     Name
                   </SortableHead>
-                  <TableHead className="w-32">Check</TableHead>
-                  <TableHead className="w-32">Target</TableHead>
-                  <SortableHead
-                    sortKey="sample"
-                    sort={sort}
-                    onSort={toggle}
-                    align="right"
-                    className="w-20"
-                  >
-                    Sample
-                  </SortableHead>
+                  <TableHead className="w-68">Scope</TableHead>
                   <SortableHead
                     sortKey="passRate"
                     sort={sort}
@@ -849,70 +888,81 @@ export function EvalsClient() {
                   ) : null
                 ) : (
                   visible.map((r) => {
-                    const CheckIcon = presetMeta(r.presetId).icon;
+                    const { icon: CheckIcon, family } = presetMeta(r.presetId);
                     return (
                       <TableRow
                         key={r.id}
                         interactive
-                        onClick={() => router.push(`/evals/${r.id}`)}
+                        {...rowNav(router, `/evals/${r.id}`)}
                       >
-                        <TableCell className="font-medium h-12">
-                          <div className="flex min-w-0 items-center gap-2">
-                            <span className="truncate">{r.name}</span>
-                            {(r.status === "error" ||
-                              r.status === "paused_no_key") && (
-                              <Tooltip>
-                                <TooltipTrigger
-                                  render={
-                                    <span className="flex shrink-0 items-center font-sans text-sm text-red-600 dark:text-red-400" />
-                                  }
-                                >
-                                  <IconAlertTriangle className="size-3.5 fill-current/20" />
-                                </TooltipTrigger>
-                                <TooltipContent
-                                  side="bottom"
-                                  className="max-w-sm items-start"
-                                >
-                                  <span className="wrap-break-word">
-                                    {r.status === "paused_no_key"
-                                      ? "Paused: add an API key for the judge model's provider."
-                                      : (r.lastError ?? "Scoring is failing.")}
-                                  </span>
-                                </TooltipContent>
-                              </Tooltip>
-                            )}
+                        <TableCell className="h-16">
+                          <div className="flex min-w-0 flex-col gap-1">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="truncate text-[14px]">
+                                {r.name}
+                              </span>
+                              {(r.status === "error" ||
+                                r.status === "paused_no_key") && (
+                                <Tooltip>
+                                  <TooltipTrigger
+                                    render={
+                                      <span className="flex shrink-0 items-center font-sans text-sm text-red-600 dark:text-red-400" />
+                                    }
+                                  >
+                                    <IconAlertTriangle className="size-3.5 fill-current/20" />
+                                  </TooltipTrigger>
+                                  <TooltipContent
+                                    side="bottom"
+                                    className="max-w-sm items-start"
+                                  >
+                                    <span className="wrap-break-word">
+                                      {r.status === "paused_no_key"
+                                        ? "Paused: add an API key for the judge model's provider."
+                                        : (r.lastError ??
+                                          "Scoring is failing.")}
+                                    </span>
+                                  </TooltipContent>
+                                </Tooltip>
+                              )}
+                            </div>
+                            <div
+                              className={cn(
+                                "flex min-w-0 items-center gap-1 text-xs",
+                                FAMILY_ICON[family]
+                              )}
+                            >
+                              <CheckIcon className="size-3 shrink-0 mb-px" />
+                              <span className="truncate">
+                                {presetName(r.presetId)}
+                              </span>
+                            </div>
                           </div>
-                        </TableCell>
-                        <TableCell>
-                          <Badge
-                            variant={presetBadgeVariant(r.presetId)}
-                            className="min-w-0 max-w-full"
-                          >
-                            <CheckIcon className="opacity-80 mb-px" />
-                            <span className="min-w-0 truncate">
-                              {presetName(r.presetId)}
-                            </span>
-                          </Badge>
                         </TableCell>
                         <TableCell className="text-muted-foreground">
                           <span className="flex min-w-0 items-center gap-1.5">
-                            {r.targetLevel === "span" ? (
-                              <IconStack2 className="size-3.5 shrink-0" />
-                            ) : (
-                              <IconAffiliate className="size-3.5 shrink-0" />
-                            )}
-                            <span className="truncate capitalize">
-                              {r.targetLevel}
+                            {(() => {
+                              const TIcon = targetFor(
+                                r.targetLevel,
+                                r.filters?.spanType
+                              ).icon;
+                              return <TIcon className="size-3.5 shrink-0" />;
+                            })()}
+                            {/* Level, agent filter, and the sample rate in one line. */}
+                            <span className="truncate">
+                              {
+                                targetFor(r.targetLevel, r.filters?.spanType)
+                                  .label
+                              }
                               {r.filters?.agentName
                                 ? ` · ${r.filters.agentName}`
                                 : ""}
+                              <span className="tabular-nums">
+                                {` · ${Math.round(r.sampleRate * 100)}%`}
+                              </span>
                             </span>
                           </span>
                         </TableCell>
-                        <TableCell className="text-right tabular-nums text-muted-foreground">
-                          {Math.round(r.sampleRate * 100)}%
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
+                        <TableCell className="text-right tabular-nums font-medium">
                           {r.passRate == null ? (
                             <span className="text-muted-foreground/40">—</span>
                           ) : (
@@ -939,10 +989,13 @@ export function EvalsClient() {
                           value={r.cost}
                           thresholds={spendThresholds}
                           metric="spend"
-                          bold
                           mutedWhenZero
                         >
-                          {r.cost > 0 ? formatCost(r.cost, 4) : "—"}
+                          {r.cost > 0
+                            ? formatCostFixed(r.cost, 4)
+                            : r.scorerSource === "code"
+                              ? "$0"
+                              : "—"}
                         </HeatCell>
                         <TableCell
                           onClick={(e) => e.stopPropagation()}
@@ -1028,11 +1081,69 @@ function clean(obj: Record<string, string>): Record<string, string> {
 // Skeleton column spec for the loading body rows (see TableRowsSkeleton).
 const SKELETON_COLS = [
   { w: "w-28" },
-  { w: "w-24" },
-  { icon: true, w: "w-16" },
-  { align: "right", w: "w-8" },
+  { icon: true, w: "w-20" },
   { align: "right", w: "w-10" },
   { align: "right", w: "w-10" },
   { align: "right", w: "w-14" },
   {},
 ] as const;
+
+/** Step-3 dry run: samples the last week of matching traffic and warns when
+ * the check would skip most of it (no output, no reference in metadata, no
+ * retrieved context) — the eval can still be created, but the user learns
+ * *before* paying a judge that the traffic lacks what the preset needs. */
+function PreflightNotice({
+  projectId,
+  presetId,
+  targetLevel,
+  filters,
+}: {
+  projectId: string;
+  presetId: string;
+  targetLevel: "trace" | "span";
+  filters: Record<string, string>;
+}) {
+  const preflight = useQuery({
+    ...trpc.evals.preflight.queryOptions({
+      projectId,
+      presetId,
+      targetLevel,
+      filters: Object.keys(filters).length ? filters : undefined,
+    }),
+    staleTime: 60_000,
+  });
+  const d = preflight.data;
+  if (!d || d.sampled === 0) return null;
+  const top = d.skips[0];
+  if (!top) return null;
+  const reason = top.reason.replace(/^Skipped: /, "").replace(/\.$/, "");
+  const others =
+    d.skips.length > 1
+      ? ` (+${d.skips.length - 1} other ${d.skips.length === 2 ? "reason" : "reasons"})`
+      : "";
+  if (d.gradable === 0) {
+    return (
+      <Alert variant="destructive" className="-mt-2 mb-4">
+        <IconAlertTriangle />
+        <AlertTitle>
+          This check can't grade any of the recent matching runs
+        </AlertTitle>
+        <AlertDescription>
+          {reason}
+          {others}. Pick a different check, or adjust the target filters.
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  // Partial skips are advisory: one quiet line, not a banner.
+  return (
+    <p className="-mt-2 mb-4 flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400">
+      <IconAlertTriangle className="size-3.5 shrink-0" />
+      <span>
+        {d.sampled - d.gradable} of the last {d.sampled} matching runs would be
+        skipped: {reason}
+        {others}.
+      </span>
+    </p>
+  );
+}

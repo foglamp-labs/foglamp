@@ -6,6 +6,7 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -20,18 +21,37 @@ import {
 } from "@foglamp/ui/components/tooltip";
 import {
   IconArrowUp,
-  IconClockBolt,
+  IconClock,
   IconClockExclamation,
+  IconClockOff,
   IconDatabaseSearch,
   IconGauge,
   IconGaugeFilled,
-  IconLayoutSidebar,
+  IconHourglass,
+  IconLoader,
+  IconAlertTriangle,
+  IconBellRinging,
+  IconCalendarOff,
+  IconCalendarWeek,
+  IconConfetti,
+  IconDatabaseExclamation,
+  IconKey,
+  IconMail,
+  IconMailBolt,
+  IconMailFast,
+  IconPlugConnectedX,
+  IconUserPlus,
+  IconWand,
   IconRefresh,
   IconTrash,
   IconWifi,
 } from "@tabler/icons-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { toast } from "sonner";
+
+import { trpc } from "@/utils/trpc";
 
 import {
   DEV_NETWORK_DELAYS,
@@ -49,98 +69,11 @@ import {
 // ---------------------------------------------------------------------------
 // Dev settings store
 // ---------------------------------------------------------------------------
-// A tiny localStorage-backed store (rather than context) so any component can
-// subscribe to a dev setting without threading providers through the tree.
-// Everything here is dev-only: in production the hooks return the default and
-// the toolbar renders nothing.
+// Dev-only simulated network conditions live in utils/dev-network.ts; the
+// hooks below subscribe to that store. In production the toolbar renders
+// nothing.
 
 const DEV = process.env.NODE_ENV === "development";
-
-/** How the sidebar nav icons render: the current colored chip (background +
- * shadow) or just the colored glyph. */
-export type NavIconVariant = "chip" | "simple";
-
-const NAV_ICON_KEY = "foglamp:dev:nav-icon-variant";
-const listeners = new Set<() => void>();
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-function readNavIconVariant(): NavIconVariant {
-  if (typeof window === "undefined") return "chip";
-  return window.localStorage.getItem(NAV_ICON_KEY) === "simple"
-    ? "simple"
-    : "chip";
-}
-
-function setNavIconVariant(variant: NavIconVariant) {
-  // The default is absence, so a stale key never leaks into a fresh state.
-  if (variant === "simple") window.localStorage.setItem(NAV_ICON_KEY, "simple");
-  else window.localStorage.removeItem(NAV_ICON_KEY);
-  for (const listener of listeners) listener();
-}
-
-/** The active nav-icon variant. Always "chip" outside development. */
-export function useNavIconVariant(): NavIconVariant {
-  const variant = useSyncExternalStore(
-    subscribe,
-    readNavIconVariant,
-    () => "chip" as const
-  );
-  return DEV ? variant : "chip";
-}
-
-/** How an LLM bar renders its pre-first-token stretch in the waterfall. */
-export type TtftVariant =
-  | "dashed"
-  | "stripes"
-  | "faded"
-  | "thin"
-  | "gap"
-  | "dots";
-
-export const TTFT_VARIANTS: { value: TtftVariant; label: string }[] = [
-  { value: "dashed", label: "Dashed" },
-  { value: "stripes", label: "Stripes" },
-  { value: "faded", label: "Faded" },
-  { value: "thin", label: "Thin" },
-  { value: "gap", label: "Gap" },
-  { value: "dots", label: "Dots" },
-];
-
-const TTFT_KEY = "foglamp:dev:ttft-variant";
-// "Faded" won the A/B — production always renders it; the other variants stay
-// pickable from the dev toolbar.
-const TTFT_DEFAULT: TtftVariant = "faded";
-
-function readTtftVariant(): TtftVariant {
-  if (typeof window === "undefined") return TTFT_DEFAULT;
-  const v = window.localStorage.getItem(TTFT_KEY);
-  return TTFT_VARIANTS.some((o) => o.value === v)
-    ? (v as TtftVariant)
-    : TTFT_DEFAULT;
-}
-
-function setTtftVariant(variant: TtftVariant) {
-  // The default is absence, so a stale key never leaks into a fresh state.
-  if (variant === TTFT_DEFAULT) window.localStorage.removeItem(TTFT_KEY);
-  else window.localStorage.setItem(TTFT_KEY, variant);
-  for (const listener of listeners) listener();
-}
-
-/** The active TTFT-wait rendering. Always the default outside development. */
-export function useTtftVariant(): TtftVariant {
-  const variant = useSyncExternalStore(
-    subscribe,
-    readTtftVariant,
-    () => TTFT_DEFAULT
-  );
-  return DEV ? variant : TTFT_DEFAULT;
-}
 
 // Simulated network conditions (store lives in utils/dev-network.ts so the
 // tRPC client can read it without importing component code). One hook per
@@ -150,7 +83,7 @@ function useDevNetworkDelay(): DevNetworkDelay {
   return useSyncExternalStore(
     subscribeDevNetwork,
     readDevNetworkDelay,
-    () => 0
+    () => 0,
   );
 }
 
@@ -158,7 +91,7 @@ function useDevNetworkFail(): boolean {
   return useSyncExternalStore(
     subscribeDevNetwork,
     readDevNetworkFail,
-    () => false
+    () => false,
   );
 }
 
@@ -166,13 +99,111 @@ function useDevForceLoading(): boolean {
   return useSyncExternalStore(
     subscribeDevNetwork,
     readDevForceLoading,
-    () => false
+    () => false,
   );
 }
 
 function formatDelay(delay: DevNetworkDelay) {
   if (delay === 0) return "Off";
   return delay < 1_000 ? `+${delay} ms` : `+${delay / 1_000} s`;
+}
+
+function delayIcon(delay: DevNetworkDelay) {
+  if (delay === 0) return IconClockOff;
+  return delay < 1_000 ? IconClock : IconHourglass;
+}
+
+// Dev-bar menus are dense: the items drop to the toolbar's text size and
+// their leading icons shrink to match.
+// The dropdown component sizes bare svgs to size-4 with a higher-specificity
+// [&_svg:not([class*='size-'])] rule, so the icon size must live on the
+// icons themselves (MENU_ICON), not on the item.
+const MENU_ITEM = "text-xs [&_svg]:text-muted-foreground";
+const MENU_ICON = "size-3.5";
+
+// One entry per email the product sends, grouped the way the templates relate.
+// Sends go to the server's TEST_EMAIL_TO address.
+const TEST_EMAIL_GROUPS = [
+  {
+    label: "Alerts",
+    items: [
+      { variant: "alert_fired", label: "Fired alert (plain)", icon: IconBellRinging },
+      { variant: "alert_diagnosis", label: "Fired alert + diagnosis", icon: IconMailBolt },
+    ],
+  },
+  {
+    label: "Digest",
+    items: [
+      { variant: "weekly_digest", label: "Weekly digest", icon: IconCalendarWeek },
+      { variant: "quiet_week", label: "Quiet week", icon: IconCalendarOff },
+    ],
+  },
+  {
+    label: "Onboarding",
+    items: [
+      { variant: "welcome", label: "Welcome", icon: IconConfetti },
+      { variant: "onboarding_day_1", label: "Follow-up (day 1)", icon: IconMailFast },
+      { variant: "onboarding_day_3", label: "Follow-up (day 3)", icon: IconMailFast },
+      { variant: "onboarding_day_7", label: "Follow-up (day 7)", icon: IconMailFast },
+    ],
+  },
+  {
+    label: "Account",
+    items: [
+      { variant: "magic_link", label: "Magic link", icon: IconWand },
+      { variant: "reset_password", label: "Reset password", icon: IconKey },
+      { variant: "invitation", label: "Org invitation", icon: IconUserPlus },
+    ],
+  },
+  {
+    label: "Usage",
+    items: [
+      { variant: "quota_warning", label: "Quota warning", icon: IconAlertTriangle },
+      { variant: "storage_alert", label: "Storage alert", icon: IconDatabaseExclamation },
+    ],
+  },
+] as const;
+
+function TestEmailsMenu() {
+  const sendTest = useMutation(
+    trpc.testEmails.send.mutationOptions({
+      onSuccess: (data) => toast.success(`Test email sent to ${data.to}`),
+      onError: (error) => toast.error(error.message),
+    }),
+  );
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger>
+        <div className="group flex cursor-pointer items-center gap-1.25 text-xs text-foreground transition-all">
+          <IconMail
+            data-icon="inline-start"
+            className="size-4 text-muted-foreground opacity-80 group-hover:text-foreground group-hover:opacity-100"
+            strokeWidth={1.75}
+          />
+          Emails
+        </div>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-fit">
+        {TEST_EMAIL_GROUPS.map((group, index) => (
+          <DropdownMenuGroup key={group.label}>
+            {index > 0 && <DropdownMenuSeparator />}
+            <DropdownMenuLabel>{group.label}</DropdownMenuLabel>
+            {group.items.map((item) => (
+              <DropdownMenuItem
+                key={item.variant}
+                className={MENU_ITEM}
+                disabled={sendTest.isPending}
+                onClick={() => sendTest.mutate({ variant: item.variant })}
+              >
+                <item.icon className={MENU_ICON} />
+                {item.label}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuGroup>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -251,10 +282,10 @@ function useQueryDiagnostics() {
         label: formatQueryLabel(query.queryKey),
       });
       const allStale = queries.filter(
-        (query) => query.state.data !== undefined && query.isStale()
+        (query) => query.state.data !== undefined && query.isStale(),
       );
       const observedStale = allStale.filter(
-        (query) => query.getObserversCount() > 0
+        (query) => query.getObserversCount() > 0,
       );
       const next = {
         fetching: queries
@@ -271,7 +302,7 @@ function useQueryDiagnostics() {
         prev.fetching.every((q, i) => q.hash === next.fetching[i]?.hash) &&
         prev.stale.every((q, i) => q.hash === next.stale[i]?.hash)
           ? prev
-          : next
+          : next,
       );
     }
 
@@ -365,16 +396,47 @@ export function DevBar() {
   return <DevBarInner />;
 }
 
+// Exit is staged: the controls fade out first, then the bar's height (and the
+// canvas gap it occupies) collapses so the inset grows into the space in one
+// smooth motion instead of jumping.
+const FADE_S = 0.1;
+const COLLAPSE_S = 0.25;
+
 function DevBarInner() {
   // Session-only: a reload restores the strip, so it cannot be lost.
   const [hidden, setHidden] = useState(false);
-  if (hidden) return null;
-  return <DevBarContent onHide={() => setHidden(true)} />;
+  return (
+    <AnimatePresence>
+      {!hidden && (
+        <motion.div
+          key="dev-bar"
+          // Cancels the wrapper's `gap-2` as the bar collapses so the inset ends
+          // up exactly where it sits in production (no dev bar at all).
+          initial={false}
+          exit={{
+            height: 0,
+            marginBottom: "-0.5rem",
+            transition: {
+              delay: FADE_S,
+              duration: COLLAPSE_S,
+              ease: [0.4, 0, 0.2, 1],
+            },
+          }}
+          className="h-8 shrink-0 overflow-hidden"
+        >
+          <motion.div
+            exit={{ opacity: 0, transition: { duration: FADE_S } }}
+            className="h-full"
+          >
+            <DevBarContent onHide={() => setHidden(true)} />
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
 }
 
 function DevBarContent({ onHide }: { onHide: () => void }) {
-  const variant = useNavIconVariant();
-  const ttft = useTtftVariant();
   const fps = useFramesPerSecond();
   const queries = useQueryDiagnostics();
   const queryClient = useQueryClient();
@@ -392,118 +454,6 @@ function DevBarContent({ onHide }: { onHide: () => void }) {
       aria-orientation="horizontal"
       className="flex h-8 shrink-0 items-center justify-end gap-4 px-1"
     >
-      <DropdownMenu>
-        <DropdownMenuTrigger>
-          <div className="flex gap-1.25 items-center text-xs group text-foreground transition-all cursor-pointer">
-            <IconLayoutSidebar
-              data-icon="inline-start"
-              className="size-3.25 text-muted-foreground opacity-80 group-hover:text-foreground group-hover:opacity-100"
-            />
-            Sidebar icons
-          </div>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuGroup>
-            <DropdownMenuRadioGroup
-              value={variant}
-              onValueChange={(value) =>
-                setNavIconVariant(value as NavIconVariant)
-              }
-            >
-              <DropdownMenuRadioItem value="chip">Chips</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="simple">
-                Simple
-              </DropdownMenuRadioItem>
-            </DropdownMenuRadioGroup>
-          </DropdownMenuGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-
-      <DropdownMenu>
-        <DropdownMenuTrigger>
-          <div className="flex gap-1.25 items-center text-xs group text-foreground transition-all cursor-pointer">
-            <IconClockBolt
-              data-icon="inline-start"
-              className="size-3.25 text-muted-foreground opacity-80 group-hover:text-foreground group-hover:opacity-100"
-            />
-            TTFT bar
-          </div>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuGroup>
-            <DropdownMenuRadioGroup
-              value={ttft}
-              onValueChange={(value) => setTtftVariant(value as TtftVariant)}
-            >
-              {TTFT_VARIANTS.map((option) => (
-                <DropdownMenuRadioItem key={option.value} value={option.value}>
-                  {option.label}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-
-      <DropdownMenu>
-        <DropdownMenuTrigger>
-          <div
-            className={`flex gap-1.25 items-center text-xs group transition-all cursor-pointer ${
-              netActive ? "text-destructive" : "text-foreground"
-            }`}
-          >
-            <IconWifi
-              data-icon="inline-start"
-              className={`size-4 ${
-                netActive
-                  ? "text-destructive"
-                  : "text-muted-foreground opacity-80 group-hover:text-foreground group-hover:opacity-100"
-              }`}
-              strokeWidth={1.75}
-            />
-            Network
-          </div>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-fit">
-          <DropdownMenuGroup>
-            <DropdownMenuLabel>Added latency</DropdownMenuLabel>
-            <DropdownMenuRadioGroup
-              value={String(netDelay)}
-              onValueChange={(value) =>
-                setDevNetworkDelay(Number(value) as DevNetworkDelay)
-              }
-            >
-              {DEV_NETWORK_DELAYS.map((delay) => (
-                <DropdownMenuRadioItem key={delay} value={String(delay)}>
-                  {formatDelay(delay)}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-            <DropdownMenuSeparator />
-            <DropdownMenuCheckboxItem
-              checked={netFail}
-              onCheckedChange={setDevNetworkFail}
-            >
-              Fail {Math.round(DEV_NETWORK_FAIL_RATE * 100)}% of requests
-            </DropdownMenuCheckboxItem>
-            <DropdownMenuCheckboxItem
-              checked={forceLoading}
-              onCheckedChange={(checked) => {
-                setDevForceLoading(checked);
-                if (!checked) {
-                  // Abandon the never-resolving fetches, then refetch for real.
-                  void queryClient
-                    .cancelQueries()
-                    .then(() => queryClient.invalidateQueries());
-                }
-              }}
-            >
-              Force loading state
-            </DropdownMenuCheckboxItem>
-          </DropdownMenuGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-
       <div
         className="flex shrink-0 items-center gap-4 text-xs tabular-nums text-muted-foreground"
         aria-label={`${fps} frames per second, ${queries.stale.length} stale queries, ${queries.fetching.length} queries fetching`}
@@ -548,6 +498,79 @@ function DevBarContent({ onHide }: { onHide: () => void }) {
           </QueryTooltip>
         </TooltipProvider>
       </div>
+
+      <TestEmailsMenu />
+
+      <DropdownMenu>
+        <DropdownMenuTrigger>
+          <div
+            className={`flex gap-1.25 items-center text-xs group transition-all cursor-pointer ${
+              netActive ? "text-destructive" : "text-foreground"
+            }`}
+          >
+            <IconWifi
+              data-icon="inline-start"
+              className={`size-4.5 ${
+                netActive
+                  ? "text-destructive"
+                  : "text-muted-foreground opacity-80 group-hover:text-foreground group-hover:opacity-100"
+              }`}
+              strokeWidth={1.75}
+            />
+            Network
+          </div>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-fit">
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>Added latency</DropdownMenuLabel>
+            <DropdownMenuRadioGroup
+              value={String(netDelay)}
+              onValueChange={(value) =>
+                setDevNetworkDelay(Number(value) as DevNetworkDelay)
+              }
+            >
+              {DEV_NETWORK_DELAYS.map((delay) => {
+                const Icon = delayIcon(delay);
+                return (
+                  <DropdownMenuRadioItem
+                    key={delay}
+                    value={String(delay)}
+                    className={MENU_ITEM}
+                  >
+                    <Icon className={MENU_ICON} />
+                    {formatDelay(delay)}
+                  </DropdownMenuRadioItem>
+                );
+              })}
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuCheckboxItem
+              checked={netFail}
+              onCheckedChange={setDevNetworkFail}
+              className={MENU_ITEM}
+            >
+              <IconPlugConnectedX className={MENU_ICON} />
+              Fail {Math.round(DEV_NETWORK_FAIL_RATE * 100)}% of requests
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuCheckboxItem
+              checked={forceLoading}
+              onCheckedChange={(checked) => {
+                setDevForceLoading(checked);
+                if (!checked) {
+                  // Abandon the never-resolving fetches, then refetch for real.
+                  void queryClient
+                    .cancelQueries()
+                    .then(() => queryClient.invalidateQueries());
+                }
+              }}
+              className={MENU_ITEM}
+            >
+              <IconLoader className={MENU_ICON} />
+              Force loading state
+            </DropdownMenuCheckboxItem>
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
 
       <TooltipProvider delay={0}>
         <div className="flex items-center -ml-1.5 gap-1">

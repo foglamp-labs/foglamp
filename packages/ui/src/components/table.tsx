@@ -77,7 +77,7 @@ function Table({
             // the screen edge so right-aligned values are easier to scan.
             // Applied here (not on TableHead/TableCell) so it wins over their
             // px-8 and covers any cell component in the last slot.
-            "[&_th:last-child]:pr-12 [&_td:last-child]:pr-12",
+            "[&_th:last-child]:pr-9 [&_td:last-child]:pr-9",
             className
           )}
           {...props}
@@ -168,8 +168,10 @@ function TableRow({
         "data-interactive:cursor-pointer data-interactive:hover:bg-muted data-interactive:outline-none data-interactive:focus-visible:bg-muted/50 data-interactive:focus-visible:ring-[1.5px] data-interactive:focus-visible:ring-inset data-interactive:focus-visible:ring-ring/50",
         // Hide the hovered row's bottom border and the previous row's (which
         // draws the hovered row's top edge) so the highlight reads as one
-        // seamless block instead of a stripe with lines through it.
-        "data-interactive:hover:border-transparent has-[+tr[data-interactive]:hover]:border-transparent",
+        // seamless block instead of a stripe with lines through it. An
+        // expanded row (aria-expanded=true) is already one block with the
+        // drawer beneath it and keeps its top edge on hover.
+        "data-interactive:hover:border-transparent has-[+tr[data-interactive]:not([aria-expanded=true]):hover]:border-transparent",
         className
       )}
       {...props}
@@ -186,7 +188,7 @@ function TableHead({
     <th
       data-slot="table-head"
       className={cn(
-        "text-left align-middle font-medium whitespace-nowrap has-[[role=checkbox]]:pr-0 px-8",
+        "text-left align-middle font-medium whitespace-nowrap has-[[role=checkbox]]:pr-0 px-8.25",
         // Vertical column dividers (none on the leftmost cell). More prominent
         // than the body cells to emphasize the header.
         // "border-l border-neutral-200 first:border-l-0 dark:border-neutral-800 [&_tr]:border-b",
@@ -207,7 +209,7 @@ function TableCell({
     <td
       data-slot="table-cell"
       className={cn(
-        "align-middle whitespace-nowrap has-[[role=checkbox]]:pr-0 py-2 px-8",
+        "align-middle whitespace-nowrap has-[[role=checkbox]]:pr-0 py-2 px-8.25",
         // Vertical column dividers (none on the leftmost cell).
         // "border-l border-[#EBEBEB] first:border-l-0 dark:border-[#1E1E1E]",
         align && alignClass[align],

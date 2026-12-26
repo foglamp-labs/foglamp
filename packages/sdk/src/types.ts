@@ -1,13 +1,3 @@
-// Public configuration + context types for the Foglamp SDK. Kept dependency-
-// free (only the bundled wire contract) so the published package has zero
-// workspace runtime deps and `ai` stays a peer dependency.
-
-/**
- * Keeps a serverless invocation alive until the given promise settles. On
- * Vercel the SDK picks this up automatically from the runtime's request
- * context; on Cloudflare Workers pass `ctx.waitUntil`. Without it, a
- * serverless function may freeze before a fire-and-forget flush completes.
- */
 export type WaitUntil = (promise: Promise<unknown>) => void;
 
 /**
@@ -60,6 +50,12 @@ export interface FoglampConfig {
   recordInputs?: boolean;
   /** Capture model/tool results as span `output`. Default true. */
   recordOutputs?: boolean;
+  /**
+   * Capture the system prompt (`system` / agent `instructions`) on the run's
+   * root span, so the dashboard can show it and group runs by prompt version.
+   * Also off whenever `recordInputs` is false. Default true.
+   */
+  recordSystemPrompt?: boolean;
   /** Serverless keep-alive (e.g. Vercel/CF `waitUntil`). Enables flush-per-call. */
   waitUntil?: WaitUntil;
   /** Override the `fetch` used to POST batches. Defaults to global `fetch`. */
@@ -152,6 +148,7 @@ export interface ResolvedConfig {
   maxPayloadChars: number;
   recordInputs: boolean;
   recordOutputs: boolean;
+  recordSystemPrompt: boolean;
   fetch: typeof fetch;
   waitUntil: WaitUntil | undefined;
   serverless: boolean;

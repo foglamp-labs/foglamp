@@ -1,9 +1,3 @@
-// Display formatters for the dashboard. Costs come back as numbers|null (null =
-// unpriced, must render "—", never "$0.00"); counts/durations as numbers.
-
-// Cost formatters keyed by their fraction-digit range, built lazily and cached
-// (Intl.NumberFormat construction isn't free). Full precision (6) is the
-// default; stat-card headline figures pass 4 for a more compact number.
 const usdFormatters = new Map<string, Intl.NumberFormat>();
 function usdFormatter(minDecimals: number, maxDecimals: number) {
 	const key = `${minDecimals}:${maxDecimals}`;
@@ -46,14 +40,18 @@ export function formatCostFixed(
 const compact = new Intl.NumberFormat("en-US", { notation: "compact" });
 const plain = new Intl.NumberFormat("en-US");
 
+// Count formatters round first: counts are integers by definition, but animated
+// stat tickers feed them fractional in-between frames, which would otherwise
+// render decimals mid-tween ("1,234.567").
 export function formatCount(value: number): string {
-	return value >= 1000 ? compact.format(value) : plain.format(value);
+	const n = Math.round(value);
+	return n >= 1000 ? compact.format(n) : plain.format(n);
 }
 
 /** A count with no compaction — "1,024", never "1K". For operator figures where
  * the exact number is the point and 1,024 vs 1,499 must not both read "1K". */
 export function formatExactCount(value: number): string {
-	return plain.format(value);
+	return plain.format(Math.round(value));
 }
 
 export function formatTokens(value: number): string {
@@ -97,7 +95,8 @@ export function formatPercent(fraction: number | null | undefined): string {
 	return `${Math.round(fraction * 100)}%`;
 }
 
-function parseDateTime(value: string | Date): Date {
+/** ClickHouse DateTime strings ('YYYY-MM-DD HH:MM:SS', UTC) or ISO → Date. */
+export function parseDateTime(value: string | Date): Date {
 	if (value instanceof Date) return value;
 
 	const normalized = value.replace(" ", "T");

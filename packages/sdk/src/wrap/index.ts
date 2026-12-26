@@ -1,33 +1,3 @@
-// foglamp/wrap — observability for the Vercel AI SDK **v4+** by wrapping the
-// module's functions (the v7 `registerTelemetry`/`integrations` API doesn't
-// exist before v7; import the root `foglamp` entry for the v7 native path).
-//
-//   import * as ai from "ai";
-//   import { wrap } from "foglamp/wrap";
-//
-//   const fog = wrap(ai, {
-//     context: { agentName: "support" },   // default trace context
-//   });
-//
-//   // Fully-typed path: bind context, get the original AI SDK signatures back.
-//   const { generateText, ToolLoopAgent } = fog.with({ agentName: "summarizer" });
-//   await generateText({ model, prompt });
-//
-//   // Untyped-context path (JS, or when you don't need the result types):
-//   await fog.generateText({ model, prompt, foglamp: { traceName: "summarize" } });
-//
-//   // Ambient path: attach run-scoped context (workflow/session/metadata) to
-//   // everything inside, however deeply nested — no parameter threading:
-//   await fog.run({ workflowName: "onboarding", workflowRunId: id }, () => handler());
-//
-// Mechanism: each tool's `execute` is wrapped for real per-tool timing, and our
-// telemetry callbacks are composed over any you pass (`onChunk`/`onStepFinish`/
-// `onFinish`/`onError`) — so the user's stream is never tee'd. Agent classes
-// (`ToolLoopAgent`, `Experimental_Agent`) are wrapped by constructing the real
-// agent per call with traced tools. Produces the same wire trace as the v7 path
-// and shares one `Transport`. Silent no-op without an API key; never throws
-// into your app.
-
 import { resolveConfig } from "../config";
 import { ambientContext, mergeContext, runWithContext } from "../context";
 import { Transport } from "../transport";
@@ -160,6 +130,14 @@ export function wrap<T extends AiModuleLike>(ai: T, options: WrapOptions = {}): 
     return { clean, context: mergeContext(base, foglamp as IntegrationContext | undefined) };
   };
 
+  // The schema behind a v6/v7 `Output.object({ schema })` spec, when the spec
+  // keeps it reachable synchronously (best effort; undefined otherwise).
+  const outputSpecSchema = (output: unknown): unknown => {
+    if (!output || typeof output !== "object") return undefined;
+    const o = output as { schema?: unknown; jsonSchema?: unknown };
+    return o.schema ?? o.jsonSchema;
+  };
+
   const modelInfo = (model: unknown): { provider?: string; modelId?: string } => {
     if (!model) return {};
     if (typeof model === "string") return { modelId: model };
@@ -212,6 +190,11 @@ export function wrap<T extends AiModuleLike>(ai: T, options: WrapOptions = {}): 
       // before `clean.tools` is replaced by `wrapTools` (which only swaps
       // `execute`, leaving descriptions/schemas intact either way).
       toolsRaw: clean.tools,
+      // `system` on the plain functions; agents spread their `instructions`
+      // in as `system` (see wrapAgentClass).
+      systemRaw: clean.system,
+      settingsRaw: clean,
+      outputSchemaRaw: clean.schema ?? outputSpecSchema(clean.output),
     });
   };
 
@@ -356,14 +339,23 @@ export function wrap<T extends AiModuleLike>(ai: T, options: WrapOptions = {}): 
         return this.#inner.tools;
       }
 
+      // The collector's view of a call: agent settings (model, tools,
+      // instructions → `system`, generation settings) under the per-call args.
+      #callArgs(clean: Record<string, unknown>): Record<string, unknown> {
+        const { instructions, ...settings } = this.#settings;
+        return {
+          ...settings,
+          system: instructions ?? settings.system,
+          ...clean,
+          model: this.#settings.model,
+          tools: this.#settings.tools,
+        };
+      }
+
       async generate(options: Record<string, unknown>): Promise<unknown> {
         const { clean, context } = prepare(options, this.#context);
         if (!resolved.enabled) return this.#inner.generate(clean);
-        const collector = newCollector(
-          "agent.generate",
-          { ...clean, model: this.#settings.model, tools: this.#settings.tools },
-          context,
-        );
+        const collector = newCollector("agent.generate", this.#callArgs(clean), context);
         const agent = new Base({
           ...this.#settings,
           tools: wrapTools(this.#settings.tools, collector),
@@ -381,11 +373,7 @@ export function wrap<T extends AiModuleLike>(ai: T, options: WrapOptions = {}): 
       stream(options: Record<string, unknown>): unknown {
         const { clean, context } = prepare(options, this.#context);
         if (!resolved.enabled) return this.#inner.stream(clean);
-        const collector = newCollector(
-          "agent.stream",
-          { ...clean, model: this.#settings.model, tools: this.#settings.tools },
-          context,
-        );
+        const collector = newCollector("agent.stream", this.#callArgs(clean), context);
         // Steps and the final text arrive via the settings-level callbacks
         // (the class merges these with any per-call `onStepFinish`, so user
         // callbacks still run). Agent streams expose no `onChunk`, so TTFT /
